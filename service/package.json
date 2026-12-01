@@ -1,0 +1,22 @@
+{
+  "name": "text-motion-service",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "setup:claude": "zsh scripts/setup-claude.zsh",
+    "check:claude": "MOTION_PROVIDER=claude node --env-file-if-exists=.env.local scripts/check-claude.mjs",
+    "start:claude": "MOTION_PROVIDER=claude node --env-file-if-exists=.env.local server.mjs",
+    "setup:opustokens": "zsh scripts/setup-claude.zsh opustokens",
+    "check:opustokens": "MOTION_PROVIDER=opustokens node --env-file-if-exists=.env.opustokens scripts/check-claude.mjs",
+    "start:opustokens": "MOTION_PROVIDER=opustokens node --env-file-if-exists=.env.opustokens server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "acorn": "8.19.0",
+    "playwright-core": "1.65.1"
+  }
+}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- HEAD -->
+</head>
+<body>
+<canvas id="c" aria-label="Text Motion animation"></canvas>
+<script>
+function drawScene({ ctx, width, height, beat, previous, elapsed, paintCopy }) {
+  const ease = p => 1 - (1 - p) ** 3;
+  const transitionMs = previous?.transition.durationMs ?? 0;
+  const travel = transitionMs ? Math.min(elapsed / transitionMs, 1) : 1;
+  const entering = travel < 1;
+  const priorLayout = previous?.layout ?? beat.layout;
+  const showingPrior = entering && travel < 0.5;
+  const layout = showingPrior ? priorLayout : beat.layout;
+
+  ctx.fillStyle = layout.background;
+  ctx.fillRect(0, 0, width, height);
+  if (entering) {
+    const growth = Math.sin(Math.PI * travel);
+    const shapeW = width * (0.12 + 0.94 * growth);
+    const shapeH = height * (0.006 + 1.40 * growth);
+    const yStart = height * (priorLayout.anchorY + 0.14);
+    const yEnd = height * (beat.layout.anchorY + 0.14);
+    const y = yStart + (yEnd - yStart) * ease(travel);
+    const rgb = [1, 3, 5].map(index => {
+      const from = parseInt(priorLayout.accent.slice(index, index + 2), 16);
+      const to = parseInt(beat.layout.accent.slice(index, index + 2), 16);
+      return Math.round(from + (to - from) * travel);
+    });
+    ctx.fillStyle = `rgb(${rgb.join(',')})`;
+    ctx.beginPath();
+    ctx.roundRect((width - shapeW) / 2, y - shapeH / 2, shapeW, shapeH, Math.min(12, shapeH / 2));
+    ctx.fill();
+    if (showingPrior) {
+      paintCopy(previous.number, 1, Math.max(0, 1 - travel * 3));
+    }
+    return;
+  }
+
+  const lineHeight = height * 0.006;
+  const lineWidth = width * 0.12;
+  ctx.fillStyle = layout.accent;
+  ctx.beginPath();
+  ctx.roundRect((width - lineWidth) / 2, height * (layout.anchorY + 0.14) - lineHeight / 2,
+    lineWidth, lineHeight, lineHeight / 2);
+  ctx.fill();
+  paintCopy(beat.number, Math.min((elapsed - transitionMs) / 300, 1));
+}
+</script>
+</body>
+</html>

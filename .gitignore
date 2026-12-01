@@ -1,0 +1,9 @@
+/service/node_modules/
+/service/data/
+/service/.env.local
+/service/.env.local.*
+/service/.env.opustokens
+/service/.env.opustokens.*
+/saas-animation v2.skill
+.DS_Store
+xcuserdata/

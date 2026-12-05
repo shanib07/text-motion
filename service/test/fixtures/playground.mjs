@@ -2,59 +2,97 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 
 const port = Number(process.env.TEXT_MOTION_PLAYGROUND_TEST_PORT ?? 18893);
-const brief = 'A five-second product scene showing five finishes.';
-const start = '```html\n<!DOCTYPE html><html><head><title>Live Playground fixture</title>';
-const end = `<script type="importmap">{"imports":{}}</script></head><body>
+const initialBoard = {
+  title: 'Live Playground fixture',
+  duration: 5,
+  shots: [{
+    start: 0, end: 5, copy: 'Five finishes', composition: 'Centered product finish',
+    motion: 'Sweep across the finishes', transition: 'Hold the last finish',
+    stillSVG: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920"><rect width="1080" height="1920" fill="#643af7"/></svg>',
+  }],
+};
+const revisedBoard = {
+  ...initialBoard,
+  shots: [{ ...initialBoard.shots[0], transition: 'Revised closing hold' }],
+};
+const html = ' ```html\n' + `<!DOCTYPE html><html><head><title>Fixture animation</title>
+<script type="importmap">{"imports":{}}</script></head><body>
 <canvas id="c" width="108" height="192"></canvas>
 <script>
 window.TOTAL = 5;
 window.ready = Promise.resolve();
 window.renderAt = time => {
   const context = document.querySelector('canvas').getContext('2d');
-  context.fillStyle = \`hsl(\${time * 50} 60% 45%)\`;
+  context.fillStyle = 'hsl(' + (time * 50) + ' 60% 45%)';
   context.fillRect(0, 0, 108, 192);
 };
-</script></body></html>\n\`\`\``;
-let previousRequest;
+</script></body></html>` + '\n```';
+const issuedBoards = new Map();
 
 createServer(async (req, res) => {
   assert.equal(req.method, 'POST');
   assert.equal(req.url, '/chat/completions');
   assert.equal(req.headers.authorization, 'Bearer sk-text-motion-ui-fixture');
-  assert.equal(req.headers.accept, 'text/event-stream');
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  const request = Buffer.concat(chunks).toString('utf8');
-  const body = JSON.parse(request);
-  assert.equal(body.model, 'moonshotai/kimi-k3.1-pro');
-  assert.equal(body.stream, true);
-  assert.equal(body.max_tokens, 16384);
-  assert.equal(body.seed, 0);
-  assert.equal(body.reasoning_effort, 'low');
-  assert.match(body.messages[0].content, /Decide the ending/);
+  const body = JSON.parse(Buffer.concat(chunks));
+  const streams = ['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview'].includes(body.model);
+  assert.equal(req.headers.accept, streams ? 'text/event-stream' : 'application/json');
+  if (body.model === 'moonshotai/kimi-k3.1-pro') {
+    assert.equal(body.stream, true);
+    assert.equal(body.stream_options.include_usage, true);
+    assert.equal(body.max_tokens, 16384);
+    assert.equal(body.seed, 0);
+    assert.equal(body.reasoning_effort, 'low');
+  }
   const inputs = JSON.parse(body.messages[1].content[0].text);
 
-  if (inputs.brief === 'Playground fixture outage') {
+  if (inputs.brief === 'Playground fixture outage' ||
+      (inputs.brief.includes('backup') && body.model === 'moonshotai/kimi-k3.1-pro')) {
     return res.writeHead(503, { 'Content-Type': 'application/json', 'x-request-id': 'playground-outage' })
       .end('{"error":{"code":"fixture_service_unavailable"}}');
   }
 
+  const key = body.model + ':' + inputs.brief;
+  const build = inputs.approvedStoryboard !== undefined;
+  let answer;
+  if (build) {
+    assert.match(body.messages[0].content, /user approved the storyboard/);
+    assert.deepEqual(inputs.approvedStoryboard, issuedBoards.get(key));
+    assert.equal(inputs.revisionNotes, undefined);
+    answer = html;
+    console.log('Verified build uses the reviewed storyboard and original brief.');
+  } else {
+    assert.match(body.messages[0].content, /Decide the ending/);
+    if (inputs.previousStoryboard) {
+      assert.deepEqual(inputs.previousStoryboard, initialBoard);
+      assert.match(inputs.revisionNotes, /hold/i);
+    }
+    const board = inputs.previousStoryboard ? revisedBoard : initialBoard;
+    issuedBoards.set(key, board);
+    answer = JSON.stringify(board);
+  }
+  const reasoning = build ? 'Fixture build reasoning' : 'Fixture storyboard reasoning';
+  let usage = build
+    ? { prompt_tokens: 2400, completion_tokens: 1600, total_tokens: 4000,
+        completion_tokens_details: { reasoning_tokens: 700 } }
+    : { prompt_tokens: 1200, completion_tokens: 800, total_tokens: 2000,
+        completion_tokens_details: { reasoning_tokens: 500 }, prompt_tokens_details: { cached_tokens: 100 } };
+  const exhausted = inputs.brief.includes('token limit');
+  if (exhausted) usage = { prompt_tokens: 1200, completion_tokens: 16384 };
+  if (!streams) {
+    return res.writeHead(200, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ choices: [{ message: { content: answer, reasoning_content: reasoning }, finish_reason: 'stop' }], usage }));
+  }
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'x-request-id': 'playground-stream' });
   const event = value => res.write(`data: ${JSON.stringify(value)}\r\n\r\n`);
   const delta = (content, finishReason = null) => event({ choices: [{ delta: { content }, finish_reason: finishReason }] });
-  event({ choices: [{ delta: { reasoning_content: 'Fixture provider field' } }] });
-  delta(start);
+  event({ choices: [{ delta: { reasoning_content: reasoning } }] });
+  delta(answer.slice(0, 100));
   if (inputs.brief.includes('partial')) return res.end();
-
-  assert.equal(inputs.brief, brief);
-  if (previousRequest !== undefined) {
-    assert.equal(request, previousRequest);
-    console.log('Generate Video and Playground sent identical Kimi payloads.');
-  }
-  previousRequest = request;
   setTimeout(() => {
-    delta(end, 'stop');
-    event({ choices: [], usage: { completion_tokens: 86 } });
+    delta(exhausted ? '' : answer.slice(100), exhausted ? 'length' : 'stop');
+    event({ choices: [], usage });
     res.end('data: [DONE]\r\n\r\n');
-  }, 10_000);
+  }, 3_000);
 }).listen(port, '127.0.0.1', () => console.log(`Playground fixture on ${port}`));

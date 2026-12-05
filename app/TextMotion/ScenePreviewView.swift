@@ -1,30 +1,5 @@
 import SwiftUI
 
-struct ScenePreviewView: View {
-    let project: ProjectModel
-
-    var body: some View {
-        VStack(spacing: 12) {
-            if let artifact = project.sceneArtifact {
-                ScenePlayerView(artifact: artifact)
-            }
-            if let file = project.sceneFile {
-                ShareLink(item: file) { Label("Share HTML", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(MotionButtonStyle())
-            }
-        }
-        .padding(20)
-        .background(MotionTheme.background.ignoresSafeArea())
-        .navigationTitle("HTML Preview")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New Video", action: project.showCreate)
-            }
-        }
-    }
-}
-
 struct ScenePlayerView: View {
     let artifact: HTMLArtifact
     @State private var playback = PreviewPlayback()

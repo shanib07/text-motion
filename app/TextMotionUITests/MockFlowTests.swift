@@ -164,20 +164,56 @@ final class MockFlowTests: XCTestCase {
 
     func testPlaygroundShowsLiveKimiAnswerAndCopiesRawHTML() throws {
         let app = try openPlayground(brief: "A five-second product scene showing five finishes.")
-        let panels = app.segmentedControls.firstMatch
+        let panels = app.segmentedControls["Run panel"]
+        let phases = app.segmentedControls["Generation step"]
+        let usage = app.staticTexts["Request token usage"]
         app.buttons["Inspect Request"].tap()
         let request = app.staticTexts["Request source"]
         XCTAssertTrue(app.buttons["Copy Request"].waitForExistence(timeout: 5))
         XCTAssertTrue(request.label.contains("Authorization: Bearer [redacted]"))
         XCTAssertTrue(request.label.contains("Decide the ending"))
+        XCTAssertFalse(request.label.contains("approvedStoryboard"))
         XCTAssertFalse(request.label.contains("sk-text-motion-ui-fixture"))
         panels.buttons["Input"].tap()
-        app.buttons["Send Request"].tap()
+        app.buttons["Create Storyboard"].tap()
 
         let answer = app.staticTexts["Model answer source"]
         waitUntil(answer, predicate: "label CONTAINS 'Live Playground fixture'", timeout: 8)
-        XCTAssertFalse(app.staticTexts["[DONE] received"].exists)
+        panels.buttons["Reasoning"].tap()
+        let reasoning = app.staticTexts["Provider reasoning source"]
+        XCTAssertTrue(reasoning.waitForExistence(timeout: 8))
+        XCTAssertEqual(reasoning.label, "Fixture storyboard reasoning")
+        phases.buttons["Animation"].tap()
+        panels.buttons["Request"].tap()
+        XCTAssertFalse(request.exists)
+        XCTAssertTrue(app.staticTexts["Approve the storyboard to send the animation request."].exists)
+        phases.buttons["Storyboard"].tap()
+        panels.buttons["Board"].tap()
+        let approve = app.buttons["Approve & Build"]
+        waitUntil(approve, predicate: "enabled == true", timeout: 15)
+        XCTAssertTrue(app.webViews.staticTexts["Live Playground fixture"].exists)
+        XCTAssertTrue(usage.label.contains("1,200 input · 800 output · 2,000 total"))
+        XCTAssertTrue(app.staticTexts["Request token details"].label.contains("500 reasoning"))
+        app.buttons["Request Changes"].tap()
+        let notes = app.textViews["Revision notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 6))
+        notes.tap()
+        notes.typeText("Hold the ending longer")
+        app.buttons["Submit Changes"].tap()
+        XCTAssertTrue(app.staticTexts["Storyboard revision"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["Storyboard revision"].label, "Revision 2")
+        waitUntil(approve, predicate: "enabled == true", timeout: 15)
+        approve.tap()
+
+        panels.buttons["Request"].tap()
+        XCTAssertTrue(request.label.contains("approvedStoryboard"))
+        XCTAssertTrue(request.label.contains("Revised closing hold"))
+        panels.buttons["Reasoning"].tap()
+        XCTAssertTrue(reasoning.waitForExistence(timeout: 12))
+        XCTAssertEqual(reasoning.label, "Fixture build reasoning")
         XCTAssertTrue(app.staticTexts["[DONE] received"].waitForExistence(timeout: 20))
+        XCTAssertTrue(usage.label.contains("2,400 input · 1,600 output · 4,000 total"))
+        waitUntil(app.staticTexts["Generation token total"], predicate: "label CONTAINS '8,000 tokens · 3 requests'", timeout: 5)
         panels.buttons["Raw"].tap()
         let wire = app.staticTexts["Provider response source"].label
         XCTAssertTrue(wire.contains("reasoning_content"))
@@ -200,6 +236,10 @@ final class MockFlowTests: XCTestCase {
         waitUntil(app.staticTexts["Scene time"], predicate: "label != '0.0 / 5.0 s'", timeout: 8)
         panels.buttons["HTML"].tap()
         XCTAssertEqual(app.staticTexts["Raw HTML source"].label, html)
+        phases.buttons["Storyboard"].tap()
+        panels.buttons["Reasoning"].tap()
+        XCTAssertEqual(reasoning.label, "Fixture storyboard reasoning")
+        XCTAssertTrue(usage.label.contains("2,000 total"))
     }
 
     func testPlaygroundPlaysPastedHTMLWithoutARequest() {
@@ -208,7 +248,8 @@ final class MockFlowTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         app.buttons["Playground"].tap()
-        let preview = app.segmentedControls.firstMatch.buttons["Preview"]
+        app.segmentedControls["Generation step"].buttons["Animation"].tap()
+        let preview = app.segmentedControls["Run panel"].buttons["Preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         preview.tap()
         let source = app.textViews["Pasted HTML source"]
@@ -226,8 +267,8 @@ final class MockFlowTests: XCTestCase {
 
     func testPlaygroundRetainsKimiErrorsAndPartialAnswer() throws {
         let app = try openPlayground(brief: "Playground fixture outage")
-        let panels = app.segmentedControls.firstMatch
-        app.buttons["Send Request"].tap()
+        let panels = app.segmentedControls["Run panel"]
+        app.buttons["Create Storyboard"].tap()
         XCTAssertTrue(app.staticTexts["Playground error"].waitForExistence(timeout: 10))
         panels.buttons["Raw"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'HTTP 503'")).firstMatch.exists)
@@ -238,12 +279,22 @@ final class MockFlowTests: XCTestCase {
         brief.tap()
         brief.typeText(" partial")
         app.buttons["Done"].tap()
-        app.buttons["Send Request"].tap()
+        app.buttons["Create Storyboard"].tap()
         XCTAssertTrue(app.staticTexts["Playground error"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["Model answer source"].label.contains("Live Playground fixture"))
-        panels.buttons["HTML"].tap()
-        XCTAssertTrue(app.staticTexts["The answer ends before the closing </html> tag."].exists)
-        XCTAssertFalse(app.buttons["Copy HTML"].exists)
+        XCTAssertEqual(app.staticTexts["Request token usage"].label, "Token usage unavailable for this request.")
+        panels.buttons["Board"].tap()
+        XCTAssertFalse(app.buttons["Approve & Build"].exists)
+        XCTAssertTrue(app.buttons["Generate Storyboard"].exists)
+    }
+
+    func testPlaygroundReportsTokenUsageAfterLengthFinish() throws {
+        let app = try openPlayground(brief: "Playground fixture token limit")
+        app.buttons["Create Storyboard"].tap()
+        XCTAssertTrue(app.staticTexts["Playground error"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Playground error"].label.contains("ran out of response space"))
+        XCTAssertTrue(app.staticTexts["Request token usage"].label.contains("16,384 output · 17,584 total"))
+        XCTAssertTrue(app.staticTexts["Finish reason · length"].exists)
     }
 
     private func openPlayground(brief text: String) throws -> XCUIApplication {
@@ -286,7 +337,8 @@ final class MockFlowTests: XCTestCase {
         XCTAssertTrue(brief.waitForExistence(timeout: 10))
         brief.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).tap()
         waitUntil(app.buttons["Done"], predicate: "exists == true", timeout: 5)
-        brief.typeText("A five-second product scene showing five finishes.")
+        brief.typeText(expectNVIDIABackup ? "A five-second product scene showing five finishes, backup test."
+                       : "A five-second product scene showing five finishes.")
         app.buttons["Done"].tap()
 
         if model == "kimi" {
@@ -300,15 +352,23 @@ final class MockFlowTests: XCTestCase {
             app.buttons["Save"].tap()
             waitUntil(app.navigationBars["AI Provider"], predicate: "exists == false", timeout: 10)
         }
-        app.buttons["Generate Video"].tap()
+        app.buttons["Create Storyboard"].tap()
 
         let playback = app.buttons["Scene playback"]
         if expectNVIDIABackup {
-            let backup = app.buttons["Generate with Step 5"]
+            let backup = app.buttons["Try Storyboard with Step 5"]
+            let panels = app.segmentedControls["Run panel"]
+            XCTAssertTrue(panels.buttons["Board"].waitForExistence(timeout: 8))
+            panels.buttons["Board"].tap()
             XCTAssertTrue(backup.waitForExistence(timeout: 15), app.debugDescription)
             XCTAssertFalse(playback.exists)
             backup.tap()
         }
+        let approve = app.buttons["Approve & Build"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertFalse(playback.exists)
+        waitUntil(approve, predicate: "enabled == true", timeout: 15)
+        approve.tap()
         XCTAssertTrue(playback.waitForExistence(timeout: 60), app.debugDescription)
         waitUntil(playback, predicate: "enabled == true", timeout: 20)
         let time = app.staticTexts["Scene time"]
@@ -318,6 +378,7 @@ final class MockFlowTests: XCTestCase {
         playback.tap()
         waitUntil(time, predicate: "label != '\(initialTime)'", timeout: 5)
         XCTAssertTrue(app.buttons["Share HTML"].exists)
+        XCTAssertTrue(app.staticTexts["Request token usage"].label.contains("4,000 total"))
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "On-device HTML preview"
         screenshot.lifetime = .keepAlways

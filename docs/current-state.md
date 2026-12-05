@@ -1,12 +1,18 @@
 # Current state
 
-Last updated December 1, 2026. The Simulator MVP works in mock mode. A live Claude Opus 5.5 project was also verified from storyboard through MP4 export via OpusTokens.
+Last updated December 5, 2026. The direct iPhone workflow and the Paired Mac service are available.
+
+## Direct iPhone workflow and token usage
+
+Create and Playground send a storyboard request, show numbered stills, and wait for **Approve & Build** before submitting the approved storyboard for full HTML generation. Each step has its own request, response, provider reasoning when available, and raw events. The token panel shows reported usage per request and totals across the current generation, including revisions and retries.
+
+The direct workflow passed seven iPhone Simulator tests with a local provider fixture. Those checks covered the approval gate, revised boards, separate traces, generated and pasted HTML playback, partial responses, and provider response formats. The token update passed four targeted simulator tests covering streamed usage, Moonshot-style JSON, a missing usage report, and usage arriving after a `length` finish reason. The verified token build was installed on the connected development iPhone. The tests used no provider credits. [Reproduce the simulator checks](testing.md#direct-iphone-workflow)
 
 ## Workspace
 
 - `saas-animation v2.skill` is the original ZIP archive. Its skill instructions, storyboard template, style rules, and renderer informed the approval flow and frame-by-frame export.
-- `service/` contains the loopback Node API, file-based project store, mock provider, storyboard and animation templates, Chrome and FFmpeg worker, and one end-to-end integration test. Generated projects and installed dependencies are ignored by version control.
-- `app/` contains the SwiftUI app, its Xcode project, and one XCTest UI workflow. The Debug target connects to the existing mock service on `127.0.0.1:8787`. It keeps the active project in memory, and the service persists the revisions, approvals, and builds.
+- `service/` contains the Paired Mac API, file-based project store, provider adapters, mock workflow, templates, Chrome and FFmpeg worker, and test fixtures. Generated projects and installed dependencies are ignored by version control.
+- `app/` contains the SwiftUI app, its Xcode project, and XCTest UI workflows. The Debug target can connect to the paired mock service on `127.0.0.1:8787` or to the direct-provider test fixture. The Mac service persists revisions, approvals, and builds for paired projects.
 - Mock mode uses a deterministic five-beat plan and a known-good Canvas scene. It records revision notes and lengthens the final hold in a reference revision. Claude mode uses the same screens and API.
 
 ## Milestone 1 — Mac service

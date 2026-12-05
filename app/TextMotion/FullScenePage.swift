@@ -24,14 +24,31 @@ enum FullScenePage {
         return try Data(contentsOf: url)
     }
 
-    static func instructions() throws -> String {
-        let guidance = try ["full-scene", "SKILL", "style-rules", "pitfalls"]
-            .map { String(decoding: try resource($0, "md"), as: UTF8.self) }
-            .joined(separator: "\n\n")
-        return guidance + """
+    static func instructions(for generation: SceneGeneration) throws -> String {
+        let style = String(decoding: try resource("style-rules", "md"), as: UTF8.self)
+        switch generation {
+        case .storyboard, .revision:
+            return """
+            Design a numbered SaaS Animation storyboard for approval. Decide the ending first, then design a strong hook and connected shots. Work from the brief and exact copy. If a previousStoryboard and revisionNotes are supplied, update the affected shots and preserve what the notes leave in place.
 
-        In this app the Generate Video action authorizes planning and building in one response. Return only the complete HTML. The iPhone loads and plays it. Use the browser runtime and its local assets. There is no browser network access. Three.js imports available offline are 'three', 'three/addons/geometries/RoundedBoxGeometry.js', and 'three/addons/environments/RoomEnvironment.js'. Write or inline any additional rendering code in the document. Follow the SaaS Animation skill for art direction, timing and continuity. Display all video artwork in canvas #c.
-        """
+            Return only one JSON object with title (string), duration (seconds, from 1 to 20, default 10), and shots (in display order, normally 5–10, with fewer when the brief calls for fewer beats). Each shot has start and end (seconds), copy (string, empty if none), composition (string describing what is visible), motion (string), transition (string describing the handoff or ending hold), and stillSVG (string). Start at 0, use contiguous positive time ranges, and end exactly at duration. Honor exact on-screen wording and the requested duration. The app numbers shots in order.
+
+            For each stillSVG return a compact self-contained 1080×1920 portrait SVG with an xmlns attribute and viewBox="0 0 1080 1920". Design a readable representative frame using actual artwork. Reference supplied images using <image href="{{asset:0}}" ...> with the correct zero-based asset index. Use only inline vector artwork, text and the provided asset references. The app displays these stills and asks the user to approve. Stop after the storyboard JSON. Animation HTML is a separate request after approval.
+
+            \(style)
+            """
+        case .animation:
+            let guidance = try ["full-scene", "pitfalls"]
+                .map { String(decoding: try resource($0, "md"), as: UTF8.self) }
+                .joined(separator: "\n\n")
+            return """
+            The user approved the storyboard supplied in approvedStoryboard. Build that storyboard now. Preserve its approved duration, shot order, on-screen copy, compositions, assets, and transition intent. Use its stills as the visual reference and implement scene-specific movement between them. Return only one complete HTML document, from doctype to closing html tag. The iPhone runs it locally. Three.js imports available offline are 'three', 'three/addons/geometries/RoundedBoxGeometry.js', and 'three/addons/environments/RoomEnvironment.js'. Author the CSS, JavaScript, artwork, and 3D code needed for the scene.
+
+            \(guidance)
+
+            \(style)
+            """
+        }
     }
 
     static func extractHTML(_ response: String) throws -> String {
@@ -45,8 +62,8 @@ enum FullScenePage {
         return raw
     }
 
-    static func prepare(_ response: String, inputs: ProjectInputs) throws -> (artifact: HTMLArtifact, file: URL) {
-        let artifact = try scenePreview(response, inputs: inputs)
+    static func prepare(_ response: String, inputs: ProjectInputs, duration: Double) throws -> (artifact: HTMLArtifact, file: URL) {
+        let artifact = try scenePreview(response, inputs: inputs, duration: duration)
         let folder = FileManager.default.temporaryDirectory.appending(path: artifact.path, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Text Motion.html")
@@ -54,7 +71,7 @@ enum FullScenePage {
         return (artifact, file)
     }
 
-    static func scenePreview(_ response: String, inputs: ProjectInputs) throws -> HTMLArtifact {
+    private static func scenePreview(_ response: String, inputs: ProjectInputs, duration: Double) throws -> HTMLArtifact {
         guard let raw = try? extractHTML(response) else { throw SceneError.response }
         var document = raw.replacingOccurrences(of: importMapPattern, with: "", options: .regularExpression)
         guard let head = document.range(of: #"<head(?:\s[^>]*)?>"#, options: [.regularExpression, .caseInsensitive]) else {
@@ -86,7 +103,7 @@ enum FullScenePage {
 
         """, at: head.upperBound)
 
-        return HTMLArtifact(kind: .scene, path: UUID().uuidString, sha256: "", source: document, duration: nil)
+        return HTMLArtifact(kind: .scene, path: UUID().uuidString, sha256: "", source: document, duration: duration)
     }
 
     static func pastedPreview(_ response: String) throws -> HTMLArtifact {

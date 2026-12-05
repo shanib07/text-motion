@@ -5,6 +5,7 @@ struct CreateView: View {
     @Bindable var project: ProjectModel
     @State private var choosingImages = false
     @State private var showingProvider = false
+    @State private var showingStoryboard = false
     @FocusState private var focusedField: String?
 
     var body: some View {
@@ -28,10 +29,14 @@ struct CreateView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(MotionTheme.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
-            Button(project.usesSceneAPI || project.generatesVideoDirectly ? "Generate Video" : "Create Storyboard") {
+            Button(!project.usesSceneAPI && project.generatesVideoDirectly ? "Generate Video" : "Create Storyboard") {
                 focusedField = nil
-                if project.usesSceneAPI && SceneCredentials.key(for: project.sceneProvider) == nil {
-                    showingProvider = true
+                if project.usesSceneAPI {
+                    if SceneCredentials.key(for: project.sceneProvider) == nil {
+                        showingProvider = true
+                    } else {
+                        showingStoryboard = true
+                    }
                 } else {
                     project.create()
                 }
@@ -44,6 +49,9 @@ struct CreateView: View {
         }
         .task(id: project.sceneProvider) { await project.loadServiceMode() }
         .sheet(isPresented: $showingProvider) { SceneProviderSettings(project: project) }
+        .navigationDestination(isPresented: $showingStoryboard) {
+            PlaygroundView(project: project, mode: .create)
+        }
         .fileImporter(isPresented: $choosingImages, allowedContentTypes: [.image], allowsMultipleSelection: true,
                       onCompletion: project.importAttachments)
         .navigationTitle("Create")

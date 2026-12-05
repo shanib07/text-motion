@@ -1,6 +1,30 @@
 # Testing
 
-Start with a service integration test using temporary project folders and real Chrome and FFmpeg. Use provider stubs for controlled failures. Add a Simulator walkthrough for WebKit and native interactions. Record the selected Simulator runtime, browser and encoder versions, and observed results in [current state](current-state.md).
+Use the direct-provider simulator fixture for the iPhone storyboard and HTML workflow. The Paired Mac checks below use temporary project folders, Chrome, and FFmpeg. Record observed results in [current state](current-state.md).
+
+## Direct iPhone workflow
+
+From the workspace root, start the fixture in one terminal. It uses local mock replies and never contacts a live provider.
+
+```sh
+node service/test/fixtures/playground.mjs
+```
+
+In another terminal, run the checks on an installed iPhone 17 Pro Simulator. Adjust the destination to match your simulator.
+
+```sh
+TEST_RUNNER_TEXT_MOTION_SCENE_TEST_PORT=18893 \
+TEST_RUNNER_TEXT_MOTION_PLAYGROUND_TEST_PORT=18893 \
+xcodebuild -project app/TextMotion.xcodeproj -scheme TextMotion \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' \
+  -parallel-testing-enabled NO \
+  -only-testing:TextMotionUITests/MockFlowTests/testPlaygroundShowsLiveKimiAnswerAndCopiesRawHTML \
+  -only-testing:TextMotionUITests/MockFlowTests/testPlaygroundReportsTokenUsageAfterLengthFinish \
+  -only-testing:TextMotionUITests/MockFlowTests/testPlaygroundRetainsKimiErrorsAndPartialAnswer \
+  -only-testing:TextMotionUITests/MockFlowTests/testPhoneRunsCloudSceneWithItsOwnPlayback test
+```
+
+The tests check that approval sends the revised board, that storyboard and animation keep separate diagnostics, and that counts are retained from both complete JSON responses and streamed usage events. They also check that a truncated stream can report usage after `finish_reason: length` and that an interrupted response without usage shows counts as unavailable.
 
 ## Known-good fixture
 

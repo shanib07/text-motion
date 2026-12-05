@@ -1,17 +1,17 @@
 # Text Motion
 
-Text Motion makes short vertical motion graphics from a written brief, with optional reference images and exact on-screen copy. Choose Kimi K3.1 Pro via NVIDIA, Kimi K3, or Qwen4 Max in **AI Provider**, then tap **Generate Video**. The iPhone sends the brief and SaaS Animation instructions to the model and plays the returned HTML. The **Paired Mac** option supports the existing MP4 export and storyboard workflows.
+Text Motion makes short vertical motion graphics from a written brief, with optional reference images and exact on-screen copy. Choose Kimi K3.1 Pro via NVIDIA, Kimi K3, or Qwen4 Max in **AI Provider**, then tap **Create Storyboard**. After approval, the iPhone asks the model to write an HTML scene and plays it locally. The **Paired Mac** option supports the existing MP4 export and storyboard workflows.
 
 ## Current phase
 
-The optional Mac service supports a credential-free mock, Claude and OpusTokens for storyboard-led projects, and Qwen4 Max for one-tap MP4 generation. See the verified Mac service runs in the [current-state log](docs/current-state.md).
+The iPhone can generate and preview HTML directly through a model provider. The optional Mac service supports a credential-free mock, Claude and OpusTokens for storyboard-led projects, and Qwen4 Max for one-tap MP4 generation. See [current state](docs/current-state.md) for verification results.
 
 ## Project structure
 
 | Folder | Contents |
 | --- | --- |
-| `app/` | Xcode project, SwiftUI screens, project state, HTTP client, WebView playback, and Simulator UI test |
-| `service/` | Local Node API, mock and eventual live provider, templates, Chrome and FFmpeg worker, and tests |
+| `app/` | Xcode project, SwiftUI screens, direct provider and Mac clients, WebView playback, and Simulator UI tests |
+| `service/` | Paired Mac API, model adapters and mock provider, templates, Chrome and FFmpeg worker, and test fixtures |
 | `docs/` | MVP scope, architecture, current state, implementation milestones, and testing |
 
 Generated projects live under `service/data/`. `saas-animation v2.skill` is the source reference. The service bundles the browser-motion guidance it sends to Claude under `service/prompts/saas-animation/`.
@@ -20,13 +20,15 @@ Generated projects live under `service/data/`. `saas-animation v2.skill` is the 
 
 1. Run `npm ci --ignore-scripts` from `service/` before building in Xcode. The iPhone app bundles the skill prompts and the pinned Three.js package from this folder.
 2. Build and run Text Motion on the iPhone. Open **AI Provider**, choose your model, and enter its API key. **Kimi K3.1 Pro · NVIDIA** uses a key from NVIDIA Build. **Kimi K3** uses a Moonshot Platform key. **Qwen4 Max** uses an Alibaba Model Studio key and your Singapore workspace ID. The app keeps the key in the iPhone Keychain.
-3. Enter a brief and tap **Generate Video**. The phone calls the provider over the internet, then loads the generated scene in its local preview. Use **Share HTML** to save a copy with its assets and playback code. The Mac service is only needed when **Paired Mac** is selected.
+3. Enter a brief and tap **Create Storyboard**. Review the numbered stills in **Board**. Tap **Request Changes** to revise the storyboard or **Approve & Build** to send the approved version to the provider for HTML generation. Use **Share HTML** to save the animation with its assets and playback code. The Mac service is only needed when **Paired Mac** is selected.
 
-If NVIDIA’s Kimi endpoint is unavailable, tap **Generate with Step 5** to submit the same brief through NVIDIA’s vision-capable Step 5 Preview. Both NVIDIA models use the same key already saved in Keychain.
+If NVIDIA’s Kimi endpoint is unavailable, return to **Board** and choose the Step 5 backup for the failed step. Both NVIDIA models use the same key already saved in Keychain.
 
-Open **Playground** from Create to test a model request. Edit the brief in **Input**, then tap **Inspect Request** to see the full payload before sending. **Send Request** uses the same payload builder as **Generate Video**. Watch NVIDIA’s output in **Answer** and its events and errors in **Raw**. NVIDIA streams can keep running past ten minutes while data arrives. Tap **Cancel Request** to stop a run.
+Open **Playground** from Create to test a model request. Edit the brief in **Input**, then tap **Inspect Request** to see the storyboard payload before sending. Playground uses the same approval flow as Create. Switch between **Storyboard** and **Animation** to inspect each step’s **Request**, **Answer**, **Reasoning**, and **Raw** provider events. The token panel shows the provider’s usage for the selected request and adds reported totals across both steps, including revisions and retries. Tap **Cancel Request** to stop an active run.
 
-Use **HTML → Copy HTML** to copy the model’s source, or tap **Preview HTML** to open the scene player. In **Preview**, paste self-contained HTML and tap **Play Pasted HTML** to view it locally without sending a model request.
+The brief and approved storyboard set the duration, with a 10-second default and a 1–20 second range. The output token cap is 16,384 per request for NVIDIA Kimi and Step 5, or 36,000 for direct Kimi K3 and Qwen4 Max. The token panel displays actual provider-reported input, output, and total usage. It shows reasoning and cached input when the provider includes those details.
+
+Use **Animation → HTML → Copy HTML** to copy the model’s source, or tap **Preview HTML** to open the scene player. In **Animation → Preview**, paste self-contained HTML and tap **Play Pasted HTML** to view it locally without sending a model request.
 
 ### Transfer an NVIDIA key once without typing it on the iPhone
 

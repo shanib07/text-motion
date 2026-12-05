@@ -19,7 +19,7 @@ enum SceneProvider: String, CaseIterable, Identifiable {
 
 enum SceneError: LocalizedError {
     case invalidKey, invalidNVIDIAKey, invalidWorkspace, keychain, resources, credentials, timeout, response, interrupted
-    case incomplete, declined, request(Int)
+    case incomplete, declined, storyboardResponse, request(Int)
 
     var offersNVIDIABackup: Bool {
         switch self {
@@ -38,9 +38,10 @@ enum SceneError: LocalizedError {
         case .credentials: "The provider rejected the credentials or model. Check AI Provider settings."
         case .timeout: "The connection timed out while waiting for the provider."
         case .response: "The model did not return a complete HTML document."
-        case .interrupted: "NVIDIA’s response stopped before the HTML finished. Try generating again."
+        case .interrupted: "NVIDIA’s response stopped before it finished. Try again."
         case .incomplete: "The model ran out of response space. Try a shorter or simpler scene."
         case .declined: "The provider could not generate a scene for this brief."
+        case .storyboardResponse: "The response did not contain a complete storyboard with timed shots and stills. Review the answer and try again."
         case .request(202): "NVIDIA queued this request and did not return a stream."
         case .request(402): "Check the balance or free quota for this API key."
         case .request(429): "The API is rate limited. Try again shortly."
@@ -133,12 +134,58 @@ struct SceneRequest {
     }
 }
 
+struct SceneTokenUsage: Decodable, Sendable {
+    let input: Int?
+    let output: Int?
+    let reasoning: Int?
+    let cachedInput: Int?
+    private let reportedTotal: Int?
+
+    var total: Int? {
+        if let reportedTotal { return reportedTotal }
+        guard let input, let output else { return nil }
+        let sum = input.addingReportingOverflow(output)
+        return sum.overflow ? nil : sum.partialValue
+    }
+
+    var hasCounts: Bool { input != nil || output != nil || total != nil || reasoning != nil || cachedInput != nil }
+
+    private enum CodingKeys: String, CodingKey {
+        case prompt_tokens, completion_tokens, total_tokens
+        case prompt_tokens_details, completion_tokens_details, cached_tokens, reasoning_tokens
+    }
+
+    init(from decoder: any Decoder) {
+        let fields = try? decoder.container(keyedBy: CodingKeys.self)
+        let prompt = try? fields?.nestedContainer(keyedBy: CodingKeys.self, forKey: .prompt_tokens_details)
+        let completion = try? fields?.nestedContainer(keyedBy: CodingKeys.self, forKey: .completion_tokens_details)
+        input = Self.count(in: fields, for: .prompt_tokens)
+        output = Self.count(in: fields, for: .completion_tokens)
+        reportedTotal = Self.count(in: fields, for: .total_tokens)
+        reasoning = Self.count(in: completion, for: .reasoning_tokens)
+        cachedInput = Self.count(in: prompt, for: .cached_tokens)
+    }
+
+    private static func count(in container: KeyedDecodingContainer<CodingKeys>?, for key: CodingKeys) -> Int? {
+        guard let value = try? container?.decode(Int.self, forKey: key), value >= 0 else { return nil }
+        return value
+    }
+}
+
 enum SceneResponseEvent: Sendable {
     case headers(status: Int, contentType: String?, requestID: String?)
     case wire(String)
     case answer(String)
+    case reasoning(String)
+    case usage(SceneTokenUsage)
     case finish(String)
     case streamDone
+}
+
+enum SceneGeneration {
+    case storyboard
+    case revision(SceneStoryboard, notes: String)
+    case animation(approved: SceneStoryboard)
 }
 
 struct SceneAPI {
@@ -153,43 +200,53 @@ struct SceneAPI {
     }
     #endif
 
+    private struct Message: Decodable {
+        let content: String?
+        let reasoning: String?
+
+        private enum CodingKeys: String, CodingKey { case content, reasoning, reasoning_content }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            content = try values.decodeIfPresent(String.self, forKey: .content)
+            reasoning = (try? values.decodeIfPresent(String.self, forKey: .reasoning_content))
+                ?? (try? values.decodeIfPresent(String.self, forKey: .reasoning))
+        }
+    }
+
     private struct Completion: Decodable {
         struct Choice: Decodable {
-            struct Message: Decodable { let content: String? }
             let message: Message
             let finish_reason: String?
         }
         let choices: [Choice]
+        let usage: SceneTokenUsage?
     }
 
     private struct StreamChunk: Decodable {
         struct Choice: Decodable {
-            struct Delta: Decodable { let content: String? }
-            let delta: Delta?
+            let delta: Message?
             let finish_reason: String?
         }
         struct Failure: Decodable {}
         let choices: [Choice]?
         let error: Failure?
         let object: String?
+        let usage: SceneTokenUsage?
     }
 
     static func isWorkspace(_ value: String) -> Bool {
         value.utf8.count <= 63 && value.range(of: #"^[a-z0-9]+(?:-[a-z0-9]+)*$"#, options: .regularExpression) != nil
     }
 
-    func generate(_ inputs: ProjectInputs, provider: SceneProvider, workspace: String, key: String) async throws -> String {
-        try await generate(makeRequest(inputs, provider: provider, workspace: workspace), key: key)
-    }
-
-    func makeRequest(_ inputs: ProjectInputs, provider: SceneProvider, workspace: String) throws -> SceneRequest {
+    func makeRequest(_ inputs: ProjectInputs, provider: SceneProvider, workspace: String, generation: SceneGeneration) throws -> SceneRequest {
         var url: URL?
         var body: [String: Any]
         switch provider {
         case .nvidiaKimi:
             url = URL(string: "https://integrate.api.nvidia.com/v1/chat/completions")
             body = ["model": "moonshotai/kimi-k3.1-pro", "max_tokens": 16384, "seed": 0,
-                    "stream": true, "reasoning_effort": "low"]
+                    "stream": true, "stream_options": ["include_usage": true], "reasoning_effort": "low"]
         case .nvidiaStep:
             url = URL(string: "https://integrate.api.nvidia.com/v1/chat/completions")
             body = ["model": "stepfun-ai/step-5-preview", "max_tokens": 16384, "stream": true]
@@ -210,18 +267,26 @@ struct SceneAPI {
         #endif
         guard let url else { throw SceneError.invalidWorkspace }
 
-        var content: [[String: Any]] = [[
-            "type": "text",
-            "text": String(decoding: try JSONSerialization.data(withJSONObject: [
-                "brief": inputs.brief, "exactCopy": inputs.exactCopy as Any? ?? NSNull(),
-                "assets": inputs.attachments.enumerated().map { ["index": $0.offset, "name": $0.element.name] }
-            ], options: [.sortedKeys]), as: UTF8.self)
-        ]]
+        var data: [String: Any] = [
+            "brief": inputs.brief, "exactCopy": inputs.exactCopy as Any? ?? NSNull(),
+            "assets": inputs.attachments.enumerated().map { ["index": $0.offset, "name": $0.element.name] }
+        ]
+        switch generation {
+        case .storyboard:
+            break
+        case .revision(let board, let notes):
+            data["previousStoryboard"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+            data["revisionNotes"] = notes
+        case .animation(let board):
+            data["approvedStoryboard"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+        }
+        let input = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+        var content: [[String: Any]] = [["type": "text", "text": String(decoding: input, as: UTF8.self)]]
         for image in inputs.attachments {
             content.append(["type": "image_url", "image_url": ["url": "data:image/png;base64,\(image.data.base64EncodedString())"]])
         }
         body["messages"] = [
-            ["role": "system", "content": try FullScenePage.instructions()],
+            ["role": "system", "content": try FullScenePage.instructions(for: generation)],
             ["role": "user", "content": content]
         ]
         var request = URLRequest(url: url, timeoutInterval: 300)
@@ -254,14 +319,17 @@ struct SceneAPI {
                 await observe(.wire(String(decoding: bytes, as: UTF8.self)))
             }
             try check(response)
-            guard let choice = (try? JSONDecoder().decode(Completion.self, from: bytes))?.choices.first else {
+            let completion = try? JSONDecoder().decode(Completion.self, from: bytes)
+            if let observe, let usage = completion?.usage { await observe(.usage(usage)) }
+            guard let choice = completion?.choices.first else {
                 throw SceneError.response
             }
             if let observe {
+                if let reasoning = choice.message.reasoning { await observe(.reasoning(reasoning)) }
                 if let source = choice.message.content { await observe(.answer(source)) }
                 if let reason = choice.finish_reason { await observe(.finish(reason)) }
             }
-            try checkFinish(choice.finish_reason)
+            if let error = finishError(choice.finish_reason) { throw error }
             guard let source = choice.message.content else { throw SceneError.response }
             return source
         } catch let error as URLError where error.code == .timedOut {
@@ -288,12 +356,14 @@ struct SceneAPI {
         let decoder = JSONDecoder()
         var source = ""
         var size = 0
+        var terminalError: SceneError?
         for try await line in bytes.lines {
             if let observe { await observe(.wire(line + "\n")) }
             guard line.hasPrefix("data:") else { continue }
             let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             if data == "[DONE]" {
                 if let observe { await observe(.streamDone) }
+                if let terminalError { throw terminalError }
                 guard !source.isEmpty else { throw SceneError.response }
                 return source
             }
@@ -301,8 +371,10 @@ struct SceneAPI {
             guard let event = try? decoder.decode(StreamChunk.self, from: Data(data.utf8)) else {
                 throw SceneError.interrupted
             }
-            guard event.error == nil, event.object != "error" else { throw SceneError.interrupted }
+            if let observe, let usage = event.usage { await observe(.usage(usage)) }
+            guard event.error == nil, event.object != "error" else { throw terminalError ?? SceneError.interrupted }
             guard let choice = event.choices?.first else { continue }
+            if let observe, let reasoning = choice.delta?.reasoning { await observe(.reasoning(reasoning)) }
             if let fragment = choice.delta?.content {
                 size += fragment.utf8.count
                 guard size <= 1024 * 1024 else { throw SceneError.response }
@@ -311,10 +383,11 @@ struct SceneAPI {
             }
             if let reason = choice.finish_reason {
                 if let observe { await observe(.finish(reason)) }
-                try checkFinish(reason)
+                // The provider can send usage after a terminal finish reason.
+                terminalError = terminalError ?? finishError(reason)
             }
         }
-        throw SceneError.interrupted
+        throw terminalError ?? SceneError.interrupted
     }
 
     private func readErrorBody(_ bytes: URLSession.AsyncBytes, into body: inout Data) async throws {
@@ -340,8 +413,11 @@ struct SceneAPI {
         guard (200..<300).contains(status) else { throw SceneError.request(status) }
     }
 
-    private func checkFinish(_ reason: String?) throws {
-        if reason == "length" { throw SceneError.incomplete }
-        if reason == "content_filter" { throw SceneError.declined }
+    private func finishError(_ reason: String?) -> SceneError? {
+        switch reason {
+        case "length": .incomplete
+        case "content_filter": .declined
+        default: nil
+        }
     }
 }

@@ -1,5 +1,7 @@
 # Implementation plan
 
+These milestones describe the original Mac-backed MVP. See [current state](current-state.md) for the direct iPhone storyboard workflow and token usage verification.
+
 ## 1. Prove the mock path on the Mac
 
 Create the local Node service, project metadata store, and deterministic fixture. Add the project-owned storyboard template and known-good animation scene. Implement create, revise, approve and build, job polling, artifact retrieval, and export. Record the approval before any animation generation. Adapt the archive's frame sampling approach to the portrait contract and use the basic worker restrictions from the start. Make mock mode the default and add a service-level end-to-end test.

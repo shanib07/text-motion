@@ -75,7 +75,7 @@ struct StoryboardView: View {
     }
 }
 
-private struct RevisionNotesView: View {
+struct RevisionNotesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var notes = ""
     let onSubmit: (String) -> Void

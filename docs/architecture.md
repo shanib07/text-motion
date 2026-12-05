@@ -1,8 +1,19 @@
 # Architecture
 
-Use one SwiftUI target and one loopback Node service. SwiftUI owns screen navigation and the active project view. Node owns the persisted project state, approval, generation, and export. A separate worker process runs Chrome and FFmpeg for one validation or export at a time across the service.
+Text Motion uses one SwiftUI target with direct provider access and an optional Paired Mac service.
 
-## Proposed project structure
+## Direct iPhone workflow
+
+- `SceneAPI` builds storyboard, revision, and animation requests and reads full JSON or server-sent events. The workflow reads provider keys from Keychain at send time. Request inspection redacts the authorization header.
+- `SceneWorkflow` holds the project inputs, displayed storyboard revision, and the separate storyboard and animation run records in memory. **Create Storyboard** requests structured shots and static SVG stills. **Approve & Build** is enabled after the current board loads. The build request includes the original inputs and that approved storyboard.
+- Create and Playground share the workflow and display the **Request**, **Answer**, **Reasoning**, and **Raw** views for each step. Token usage comes from the provider's `usage` response. The app requests a final usage event for NVIDIA Kimi, retains reported usage after a token-limit finish, and adds reported totals across requests in the current generation. Reasoning tokens are part of output usage when the provider reports them.
+- The app renders storyboard stills with JavaScript disabled. It packages the complete animation HTML with local assets and playback code, and plays it in an offline WebView. The approved storyboard sets the 1–20 second playback duration. Sharing the packaged HTML and previewing pasted HTML are local operations.
+
+## Paired Mac service
+
+Node owns persisted project state, approval, generation, and export for paired projects. A separate worker process runs Chrome and FFmpeg for validation and export. The sections below describe the original storyboard-led Mac workflow.
+
+### Project structure
 
 ```text
 app/

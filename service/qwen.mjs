@@ -5,6 +5,7 @@ const model = 'qwen4-max';
 const guidance = [
   'full-scene.md', 'saas-animation/SKILL.md', 'saas-animation/style-rules.md', 'saas-animation/pitfalls.md',
 ];
+const directGeneration = 'Act as a motion designer and creative coder. The user has selected Generate Video. Plan the storyboard internally and proceed directly to building it in this response. The host runs, checks and exports the page. Return the complete HTML document, from the doctype to the closing html tag. Do not return a storyboard table, explanations, setup instructions, export controls or placeholder code.';
 const renderContract = 'Follow the app workflow above for the output and runtime. Apply the original skill below for art direction. The Generate Video action already authorizes internal planning and build.';
 
 export function qwenProvider({ apiKey, workspace, send = fetch } = {}) {
@@ -15,7 +16,7 @@ export function qwenProvider({ apiKey, workspace, send = fetch } = {}) {
   let instructions;
 
   return async function generateScene({ brief, exactCopy, assets, previousHtml, diagnostics }) {
-    instructions ??= (await Promise.all(guidance.map(name =>
+    instructions ??= directGeneration + '\n\n' + (await Promise.all(guidance.map(name =>
       readFile(new URL(`./prompts/${name}`, import.meta.url), 'utf8')))).join(`\n\n${renderContract}\n\n`);
     const input = {
       brief, exactCopy, assets: assets.map(({ index, name, width, height }) => ({ index, name, width, height })),

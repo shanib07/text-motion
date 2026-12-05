@@ -6,7 +6,7 @@ import Observation
 @MainActor
 @Observable
 final class ProjectModel {
-    enum Screen { case create, storyboard, preview, scene }
+    enum Screen { case create, storyboard, preview }
 
     private enum Action {
         case create(ProjectInputs)
@@ -44,9 +44,6 @@ final class ProjectModel {
     private(set) var generatesVideoDirectly = false
     private(set) var sceneProvider = SceneProvider(rawValue: UserDefaults.standard.string(forKey: "TextMotionSceneProvider") ?? "") ?? .nvidiaKimi
     private(set) var sceneWorkspace = UserDefaults.standard.string(forKey: "TextMotionSceneWorkspace") ?? ""
-    private(set) var sceneArtifact: HTMLArtifact?
-    private(set) var sceneFile: URL?
-    private(set) var offersNVIDIABackup = false
     private var project: ProjectSnapshot?
     private var displayedStoryboard: String?
     private var pending: Pending?
@@ -82,23 +79,9 @@ final class ProjectModel {
     }
 
     func create() {
-        guard canCreate else { return }
+        guard canCreate, !usesSceneAPI else { return }
         let inputs = ProjectInputs(brief: brief, exactCopy: exactCopy.isEmpty ? nil : exactCopy, attachments: attachments)
-        if usesSceneAPI {
-            generateScene(inputs)
-        } else {
-            start(Pending(action: .create(inputs)))
-        }
-    }
-
-    func generateWithNVIDIABackup() {
-        guard offersNVIDIABackup, canCreate else { return }
-        do {
-            try saveSceneProvider(.nvidiaStep, workspace: "", key: "")
-            create()
-        } catch {
-            message = error.localizedDescription
-        }
+        start(Pending(action: .create(inputs)))
     }
 
     func saveSceneProvider(_ provider: SceneProvider, workspace: String, key: String) throws {
@@ -110,42 +93,12 @@ final class ProjectModel {
             else if SceneCredentials.key(for: provider) == nil { throw SceneError.invalidKey }
         }
         sceneProvider = provider
-        offersNVIDIABackup = false
         UserDefaults.standard.set(provider.rawValue, forKey: "TextMotionSceneProvider")
         if provider == .qwen {
             sceneWorkspace = workspace
             UserDefaults.standard.set(workspace, forKey: "TextMotionSceneWorkspace")
         }
         message = nil
-    }
-
-    private func generateScene(_ inputs: ProjectInputs) {
-        let provider = sceneProvider
-        let workspace = sceneWorkspace
-        guard let key = SceneCredentials.key(for: provider) else {
-            message = "Add your model API key in AI Provider settings."
-            return
-        }
-        pending = nil
-        offersNVIDIABackup = false
-        message = nil
-        progress = "Writing animation with \(provider.name)…"
-        Task {
-            defer { progress = nil }
-            do {
-                let source = try await SceneAPI().generate(inputs, provider: provider, workspace: workspace, key: key)
-                progress = "Preparing the HTML scene…"
-                let scene = try FullScenePage.prepare(source, inputs: inputs)
-                sceneArtifact = scene.artifact
-                sceneFile = scene.file
-                screen = .scene
-            } catch let error as SceneError where provider == .nvidiaKimi && error.offersNVIDIABackup {
-                offersNVIDIABackup = true
-                message = "NVIDIA’s Kimi endpoint didn’t complete the request. You can try the same brief with Step 5 using your saved key."
-            } catch {
-                message = error.localizedDescription
-            }
-        }
     }
 
     func removeAttachment(_ id: UUID) {

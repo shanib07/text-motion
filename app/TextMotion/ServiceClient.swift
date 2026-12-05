@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 struct ServiceProblem: Decodable, LocalizedError {
     let message: String
@@ -9,10 +10,11 @@ struct ServiceProblem: Decodable, LocalizedError {
 }
 
 enum ClientError: LocalizedError {
-    case invalidResponse, changedProject, changedArtifact, invalidVideo
+    case invalidResponse, changedProject, changedArtifact, invalidVideo, missingMac
 
     var errorDescription: String? {
         switch self {
+        case .missingMac: "Run npm run iphone in the Mac service folder, then rebuild this iPhone app to pair it."
         case .invalidResponse: "The local service returned an unexpected response."
         case .changedProject: "The project changed on the Mac. Reload the current storyboard."
         case .changedArtifact: "The downloaded file does not match this project revision."
@@ -21,16 +23,37 @@ enum ClientError: LocalizedError {
     }
 }
 
+struct ProjectAttachment: Identifiable, Encodable, Sendable {
+    let id = UUID()
+    let name: String
+    let data: Data
+
+    private enum CodingKeys: String, CodingKey { case name, data }
+}
+
 struct ProjectInputs: Encodable {
     let brief: String
     let exactCopy: String?
-    let style = "clean_typography"
+    let attachments: [ProjectAttachment]
+    let style = "auto"
 }
 
 struct ArtifactLinks: Decodable {
     let storyboard: String?
     let animation: String?
     let mp4: String?
+}
+
+struct MotionDirection: Decodable {
+    let name: String
+    let reason: String
+    let durationSeconds: Int
+    let fps: Int
+}
+
+struct MotionReview: Decodable {
+    let status: String
+    let notes: String?
 }
 
 struct ProjectSnapshot: Decodable {
@@ -41,6 +64,8 @@ struct ProjectSnapshot: Decodable {
     let storyboardSha256: String?
     let animationSha256: String?
     let motionSource: String?
+    let motionDirection: MotionDirection?
+    let motionReview: MotionReview?
     let links: ArtifactLinks
 }
 
@@ -60,39 +85,100 @@ struct JobProgress: Decodable {
 
     let receipt: JobReceipt
     let status: Status
+    let phase: String?
     let error: ServiceProblem?
 
-    private enum CodingKeys: String, CodingKey { case status, error }
+    private enum CodingKeys: String, CodingKey { case status, phase, error }
 
     init(from decoder: any Decoder) throws {
         receipt = try JobReceipt(from: decoder)
         let values = try decoder.container(keyedBy: CodingKeys.self)
         status = try values.decode(Status.self, forKey: .status)
+        phase = try values.decodeIfPresent(String.self, forKey: .phase)
         error = try values.decodeIfPresent(ServiceProblem.self, forKey: .error)
     }
 }
 
 struct HTMLArtifact: Identifiable {
-    enum Kind { case storyboard, animation }
+    enum Kind { case storyboard, animation, scene, document }
 
     let kind: Kind
     let path: String
     let sha256: String
     let source: String
+    let duration: Double?
 
     var id: String { "\(path)#\(sha256)" }
 }
 
+private final class PairedMac: NSObject, URLSessionTaskDelegate {
+    let host: String
+    let fingerprint: String
+
+    init(host: String, fingerprint: String) {
+        self.host = host
+        self.fingerprint = fingerprint
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, space.host.caseInsensitiveCompare(host) == .orderedSame,
+              let trust = space.serverTrust, let certificates = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = certificates.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+        guard digest == fingerprint,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 struct ServiceClient {
-    private let base = URL(string: "http://127.0.0.1:8787")!
+    private let base: URL?
     private let session: URLSession
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
+        var delegate: PairedMac?
+        #if targetEnvironment(simulator)
+        var port = 8787
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["TEXT_MOTION_TEST_PORT"],
+           let testPort = Int(value), (1024...65535).contains(testPort) {
+            port = testPort
+        }
+        #endif
+        base = URL(string: "http://127.0.0.1:\(port)")!
+        #else
+        let info = Bundle.main.infoDictionary
+        if let host = info?["TextMotionHost"] as? String, host.hasSuffix(".local"),
+           let port = info?["TextMotionPort"] as? String, Int(port) != nil,
+           let pin = info?["TextMotionPin"] as? String, pin.count == 64,
+           let token = info?["TextMotionToken"] as? String, token.count == 64 {
+            base = URL(string: "https://\(host):\(port)")
+            delegate = PairedMac(host: host, fingerprint: pin)
+            configuration.httpAdditionalHeaders = ["Authorization": "Bearer " + token]
+        } else {
+            base = nil
+        }
+        #endif
         configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 60
+        configuration.timeoutIntervalForResource = 90
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration)
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     func create(_ inputs: ProjectInputs, key: UUID) async throws -> JobReceipt {
@@ -105,7 +191,8 @@ struct ServiceClient {
 
     func build(project: String, revision: String, hash: String, key: UUID) async throws -> JobReceipt {
         let path = "/projects/\(project)/revisions/\(revision)/builds"
-        return try await post(path, body: ["storyboardSha256": hash], key: key)
+        struct Approval: Encodable { let storyboardSha256: String; let exportAfterBuild: Bool }
+        return try await post(path, body: Approval(storyboardSha256: hash, exportAfterBuild: true), key: key)
     }
 
     func export(project: String, revision: String, build: String, key: UUID) async throws -> JobReceipt {
@@ -122,14 +209,19 @@ struct ServiceClient {
         try JSONDecoder().decode(ProjectSnapshot.self, from: await get("/projects/\(id)"))
     }
 
-    func artifact(_ kind: HTMLArtifact.Kind, path: String?, hash: String?) async throws -> HTMLArtifact {
+    func generatesVideoDirectly() async throws -> Bool {
+        struct Capabilities: Decodable { let directVideo: Bool }
+        return try JSONDecoder().decode(Capabilities.self, from: await get("/projects")).directVideo
+    }
+
+    func artifact(_ kind: HTMLArtifact.Kind, path: String?, hash: String?, duration: Double? = nil) async throws -> HTMLArtifact {
         guard let path, let hash else { throw ClientError.invalidResponse }
         let bytes = try await get(path)
         let actual = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         guard actual == hash, let source = String(data: bytes, encoding: .utf8) else {
             throw ClientError.changedArtifact
         }
-        return HTMLArtifact(kind: kind, path: path, sha256: actual, source: source)
+        return HTMLArtifact(kind: kind, path: path, sha256: actual, source: source, duration: duration)
     }
 
     func downloadVideo(path: String?, build: String) async throws -> URL {
@@ -173,6 +265,7 @@ struct ServiceClient {
     }
 
     private func url(_ path: String) throws -> URL {
+        guard let base else { throw ClientError.missingMac }
         guard path.hasPrefix("/projects/") || path == "/projects",
               let url = URL(string: path, relativeTo: base)?.absoluteURL,
               url.scheme == base.scheme, url.host == base.host, url.port == base.port else {

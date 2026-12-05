@@ -20,12 +20,12 @@ export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export function validateInputs({ brief, exactCopy, style }) {
+export function validateInputs({ brief, exactCopy, style = 'auto' }) {
   if (typeof brief !== 'string' || !brief.trim() || brief.length > 4000) {
     throw new ServiceError(400, 'invalid_brief', 'Enter a brief of up to 4,000 characters.');
   }
-  if (style !== STYLE) {
-    throw new ServiceError(400, 'invalid_style', 'Select Clean Typography.');
+  if (style !== STYLE && style !== 'auto') {
+    throw new ServiceError(400, 'invalid_style', 'Use automatic motion or Clean Typography.');
   }
   if (exactCopy !== undefined && (typeof exactCopy !== 'string' || !exactCopy.isWellFormed() ||
       exactCopy.length > 2000 || (exactCopy.length > 0 && !exactCopy.trim()))) {

@@ -74,7 +74,7 @@ export const mockProvider = {
   },
 };
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return value.replace(/[&<>"'\r]/g, char => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\r': '&#13;',
   })[char]);

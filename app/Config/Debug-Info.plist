@@ -2,8 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connect to your paired Mac to build storyboards and render your videos.</string>
+    <key>TextMotionHost</key><string>$(TEXT_MOTION_HOST)</string>
+    <key>TextMotionPort</key><string>$(TEXT_MOTION_PORT)</string>
+    <key>TextMotionPin</key><string>$(TEXT_MOTION_PIN)</string>
+    <key>TextMotionToken</key><string>$(TEXT_MOTION_TOKEN)</string>
     <key>NSAppTransportSecurity</key>
     <dict>
+        <key>NSAllowsLocalNetworking</key><true/>
         <key>NSExceptionDomains</key>
         <dict>
             <key>127.0.0.1</key>

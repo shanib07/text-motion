@@ -17,6 +17,12 @@ function mathMember(node, names) {
 }
 
 const mathConstants = new Set(['PI']);
+const motionFields = ['x', 'y', 'sx', 'sy', 'turn', 'alpha', 'reveal', 'pinX', 'pinY', 'tilt'];
+const functions = {
+  motion: { args: ['t'], fields: motionFields },
+  deform: { args: ['t', 'u', 'x', 'y'], fields: ['x', 'y'] },
+  handoff: { args: ['t'], fields: ['x', 'y', 'sx', 'sy', 'turn'] },
+};
 
 function numericExpression(node, scope) {
   if (!node) return false;
@@ -65,5 +71,39 @@ export function validateSceneCode(source) {
     return source;
   } catch {
     throw invalid();
+  }
+}
+
+// Generated expressions operate on numbers only. The renderer supplies all drawing and state.
+export function validateMotionFunction(source, name) {
+  if (source === '') return null;
+  const { args, fields } = functions[name];
+  const failure = () => new ServiceError(422, 'invalid_motion_plan',
+    `Invalid ${name} function. Use the specified arguments, numeric const expressions, and supported return fields.`, true);
+  if (typeof source !== 'string' || Buffer.byteLength(source) > 4096 || /<\/script|<!--|-->/iu.test(source)) throw failure();
+  try {
+    const { body } = parse(source, { ecmaVersion: 2024, sourceType: 'module' });
+    const [fn] = body;
+    if (body.length !== 1 || fn.type !== 'FunctionDeclaration' || fn.id.name !== name || fn.async || fn.generator ||
+        fn.params.length !== args.length || fn.params.some((p, i) => p.type !== 'Identifier' || p.name !== args[i])) throw failure();
+    const statements = fn.body.body;
+    const result = statements.at(-1);
+    if (statements.length > 20 || result?.type !== 'ReturnStatement' || result.argument?.type !== 'ObjectExpression') throw failure();
+    const scope = new Set(args);
+    for (const statement of statements.slice(0, -1)) {
+      if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const' || statement.declarations.length !== 1) throw failure();
+      const [{ id, init }] = statement.declarations;
+      if (id.type !== 'Identifier' || id.name === 'Math' || scope.has(id.name) || !numericExpression(init, scope)) throw failure();
+      scope.add(id.name);
+    }
+    const keys = new Set(fields);
+    if (result.argument.properties.length === 0) throw failure();
+    for (const property of result.argument.properties) {
+      if (property.type !== 'Property' || property.kind !== 'init' || property.method || property.computed ||
+          property.key.type !== 'Identifier' || !keys.delete(property.key.name) || !numericExpression(property.value, scope)) throw failure();
+    }
+    return source.trim();
+  } catch {
+    throw failure();
   }
 }

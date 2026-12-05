@@ -2,8 +2,22 @@ import { readFile } from 'node:fs/promises';
 import { animationCandidate, copyRanges } from './provider.mjs';
 import { CLIP, ServiceError } from './contract.mjs';
 import { validateSceneCode } from './scene-code.mjs';
+import { motionMethods } from './motion-provider.mjs';
 
 export const CLAUDE_MODEL = 'claude-opus-5-5';
+const haiku55 = 'claude-haiku-5-5';
+const haiku45 = ['claude-haiku-4-5', 'claude-haiku-4-5-20251001'];
+const haiku = [haiku55, ...haiku45];
+// The full style-selection request succeeded on OpusTokens with Haiku 4.5.
+const gatewayHaiku = [...haiku45, haiku55];
+const sonnet = ['claude-sonnet-5-5', 'claude-sonnet-5'];
+const opus = [CLAUDE_MODEL, 'claude-opus-5'];
+const motionModelPreferences = {
+  direction: [...haiku, ...sonnet, ...opus],
+  storyboard: [...sonnet, ...opus],
+  choreography: [...opus, ...sonnet],
+  review: [...sonnet, ...opus],
+};
 const anthro = { origin: 'https://api.anthropic.com', version: '2026-10-21', setup: 'claude', dashboard: 'the Claude Console' };
 const opustokens = { origin: 'https://api-router.opustokens.workers.dev', version: '2023-06-01', setup: 'opustokens', dashboard: 'OpusTokens' };
 const prompt = name => readFile(new URL(`./prompts/${name}.md`, import.meta.url), 'utf8');
@@ -50,10 +64,10 @@ async function readMessageStream(response) {
   throw incomplete();
 }
 
-async function providerError(response, { setup, dashboard }) {
+async function providerError(response, { setup, dashboard }, model) {
   const { status } = response;
   if (status === 401) return new ServiceError(502, 'claude_auth', `${dashboard} rejected the credential. Run npm run setup:${setup} again, then restart the service.`);
-  if (status === 403 || status === 404) return new ServiceError(502, 'claude_access', `Check access to Claude Opus 5.5 in ${dashboard}.`);
+  if (status === 403 || status === 404) return new ServiceError(502, 'claude_access', `Check access to ${model} in ${dashboard}.`);
   if (status === 429) return new ServiceError(503, 'claude_rate_limit', 'Claude is rate-limited. Wait a moment and try again.', true);
   if (status >= 500) return new ServiceError(503, 'claude_unavailable', 'Claude is temporarily unavailable. Try again shortly.', true);
   const error = await response.json().catch(() => null);
@@ -85,6 +99,7 @@ export function configuredClaudeProvider(mode) {
 
 function messagesProvider(token, settings, send) {
   const gateway = settings === opustokens;
+  let gatewayModels;
 
   async function request(path, payload) {
     let response;
@@ -96,13 +111,13 @@ function messagesProvider(token, settings, send) {
           ...(payload?.stream ? { Accept: 'text/event-stream' } : {}),
         },
         body: payload ? JSON.stringify(payload) : undefined,
-        redirect: 'error', signal: AbortSignal.timeout(60000),
+        redirect: 'error', signal: AbortSignal.timeout(payload?.max_tokens > 4096 ? 120000 : 60000),
       });
     } catch (error) {
       if (error.name === 'TimeoutError') throw new ServiceError(504, 'claude_timeout', 'Claude took too long to respond. Try again.', true);
       throw new ServiceError(502, 'claude_connection', 'The Mac could not reach the Claude API. Try again when connected.', true);
     }
-    if (!response.ok) throw await providerError(response, settings);
+    if (!response.ok) throw await providerError(response, settings, payload?.model ?? CLAUDE_MODEL);
     try {
       if (payload?.stream && response.headers.get('content-type')?.includes('text/event-stream')) {
         return await readMessageStream(response);
@@ -117,15 +132,42 @@ function messagesProvider(token, settings, send) {
     }
   }
 
-  async function generate(instructions, input, schema, effort) {
+  function listGatewayModels() {
+    gatewayModels ??= request('/v1/models').then(result => {
+      if (!Array.isArray(result?.data)) {
+        throw new ServiceError(502, 'claude_response', 'OpusTokens did not return a model list.', true);
+      }
+      return new Set(result.data.map(model => model?.id).filter(id => typeof id === 'string'));
+    }).catch(error => {
+      gatewayModels = undefined;
+      throw error;
+    });
+    return gatewayModels;
+  }
+
+  async function motionModels() {
+    // Use the provider defaults during a model discovery outage.
+    const available = gateway ? await listGatewayModels().catch(() => null) : null;
+    const stages = gateway
+      ? { ...motionModelPreferences, direction: [...gatewayHaiku, ...sonnet, ...opus] }
+      : motionModelPreferences;
+    return Object.fromEntries(Object.entries(stages).map(([stage, preferences]) =>
+      [stage, available ? preferences.find(model => available.has(model)) ?? preferences[0] : preferences[0]]));
+  }
+
+  async function generate(instructions, input, schema, effort, images = [], tokens = 4096, model = CLAUDE_MODEL) {
     const system = gateway
       ? `${instructions}\n\nReturn only a JSON object conforming to this schema.\n${JSON.stringify(schema)}`
       : instructions;
+    const data = JSON.stringify(input);
+    const content = images.length ? [{ type: 'text', text: data }, ...images.map(({ mime, data }) => ({
+      type: 'image', source: { type: 'base64', media_type: mime, data },
+    }))] : data;
     const response = await request(gateway ? '/v1/messages?beta=true' : '/v1/messages', {
-      model: CLAUDE_MODEL,
-      max_tokens: 4096,
+      model,
+      max_tokens: tokens,
       system,
-      messages: [{ role: 'user', content: JSON.stringify(input) }],
+      messages: [{ role: 'user', content }],
       ...(gateway ? { stream: true } : { output_config: { effort, format: { type: 'json_schema', schema } } }),
     });
     if (response?.stop_reason === 'refusal') {
@@ -150,12 +192,13 @@ function messagesProvider(token, settings, send) {
   }
 
   return {
+    ...motionMethods(async (stage, ...args) => generate(...args, (await motionModels())[stage])),
+    motionModels,
     async checkAccess() {
-      const result = await request(gateway ? '/v1/models' : `/v1/models/${CLAUDE_MODEL}`);
       const available = gateway
-        ? Array.isArray(result?.data) && result.data.some(model => model?.id === CLAUDE_MODEL)
-        : result?.id === CLAUDE_MODEL;
-      if (!available) throw new ServiceError(502, 'claude_access', `Could not verify access to Claude Opus 5.5 in ${settings.dashboard}.`);
+        ? (await listGatewayModels()).has(CLAUDE_MODEL)
+        : (await request(`/v1/models/${CLAUDE_MODEL}`))?.id === CLAUDE_MODEL;
+      if (!available) throw new ServiceError(502, 'claude_access', `Could not verify access to ${CLAUDE_MODEL} in ${settings.dashboard}.`);
     },
 
     async generateStoryboard({ brief, style, exactCopy, revisionNotes, previousPlan }) {

@@ -7,12 +7,21 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIP, ID, SHA256, ServiceError, resolveShotPlan, sha256, validateInputs } from './contract.mjs';
 import { animationHtml, mockProvider, storyboardHtml } from './provider.mjs';
+import { motionHtml, motionStoryboardHtml, motionStyles, readMotionAssets, resolveChoreography,
+  resolveDirection, resolveMotionStoryboard } from './motion.mjs';
+import { composeOutline } from './motion-outline.mjs';
+import { sampleMotion } from './motion-sample.mjs';
+import { fullSceneHtml } from './full-scene.mjs';
 
 const renderer = fileURLToPath(new URL('./render.mjs', import.meta.url));
 const busyStates = new Set(['storyboarding', 'revising', 'building', 'exporting']);
 const repairableSceneErrors = new Set([
   'invalid_scene', 'invalid_animation', 'invalid_render_contract', 'invalid_render_copy',
-  'invalid_frames', 'invalid_scene_geometry', 'animation_error', 'claude_incomplete',
+  'invalid_frames', 'invalid_scene_geometry', 'animation_error', 'claude_incomplete', 'invalid_motion_plan',
+]);
+const repairableFullSceneErrors = new Set([
+  'invalid_scene_html', 'invalid_render_contract', 'invalid_frames', 'animation_error',
+  'browser_restriction', 'frame_capture_failed',
 ]);
 const notFound = () => new ServiceError(404, 'not_found', 'The requested project or artifact is unavailable.');
 const conflict = (code, message) => new ServiceError(409, code, message);
@@ -30,7 +39,7 @@ function atomicJson(path, data) {
 function artifactLinks(projectId, revision, build) {
   if (!revision) return {};
   const revisionUrl = `/projects/${projectId}/revisions/${revision.id}`;
-  const links = { storyboard: `${revisionUrl}/storyboard.html` };
+  const links = revision.storyboardSha256 ? { storyboard: `${revisionUrl}/storyboard.html` } : {};
   if (build) {
     const buildUrl = `${revisionUrl}/builds/${build.id}`;
     links.animation = `${buildUrl}/animation.html`;
@@ -40,7 +49,7 @@ function artifactLinks(projectId, revision, build) {
 }
 
 function runWorker(mode, directory) {
-  const duration = mode === 'export' ? 300000 : 30000;
+  const duration = mode === 'export' ? 300000 : mode === 'validate' ? 90000 : 30000;
   const env = { PATH: process.env.PATH, CHROME: process.env.CHROME, HOME: directory, TMPDIR: directory };
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [renderer, mode, directory], {
@@ -97,12 +106,14 @@ export class Projects {
   #root;
   #mode;
   #claude;
+  #qwen;
   #replays = new Map();
   #renderQueue = Promise.resolve();
 
-  constructor(root, { mode = 'mock', claude } = {}) {
+  constructor(root, { mode = 'mock', claude, qwen } = {}) {
     this.#mode = mode;
     this.#claude = claude;
+    this.#qwen = qwen;
     mkdirSync(root, { recursive: true });
     this.#root = realpathSync(root);
     for (const entry of readdirSync(this.#root, { withFileTypes: true })) {
@@ -160,7 +171,8 @@ export class Projects {
     };
     project.jobs[job.jobId] = job;
     project.activeJobId = job.jobId;
-    project.state = { storyboard: 'storyboarding', revision: 'revising', build: 'building', export: 'exporting' }[kind];
+    project.state = { storyboard: 'storyboarding', revision: 'revising', build: 'building',
+      full_scene: 'building', export: 'exporting' }[kind];
     const { jobId, projectId, revisionId, buildId } = job;
     const result = { status: 202, body: { projectId, jobId, revisionId, buildId } };
     this.#record(project, replay, result);
@@ -185,12 +197,24 @@ export class Projects {
 
   create(body, replay) {
     const inputs = validateInputs(body);
+    if (this.#mode === 'qwen') inputs.style = 'auto';
+    const assets = inputs.style === 'auto' ? readMotionAssets(body.attachments) : [];
     const project = {
       id: randomUUID(), mode: this.#mode, inputs, state: null, activeJobId: null,
       currentRevisionId: null, currentBuildId: null, revisions: {}, approvals: {}, builds: {}, jobs: {}, replays: [],
     };
     mkdirSync(this.#path(project.id), { mode: 0o700 });
-    return this.#enqueue(project, 'storyboard', { revisionId: randomUUID() }, replay);
+    if (assets.length) {
+      mkdirSync(this.#path(project.id, 'assets'), { mode: 0o700 });
+      inputs.assets = assets.map(({ bytes, ...metadata }) => {
+        writeFileSync(this.#path(project.id, 'assets', `${metadata.index}.png`), bytes, { mode: 0o600 });
+        return metadata;
+      });
+    }
+    const revisionId = randomUUID();
+    return this.#mode === 'qwen'
+      ? this.#enqueue(project, 'full_scene', { revisionId, buildId: randomUUID() }, replay)
+      : this.#enqueue(project, 'storyboard', { revisionId }, replay);
   }
 
   revise(projectId, { baseRevisionId, notes }, replay) {
@@ -207,7 +231,7 @@ export class Projects {
     return this.#enqueue(project, 'revision', { revisionId: randomUUID(), baseRevisionId, notes }, replay);
   }
 
-  build(projectId, revisionId, { storyboardSha256 }, replay) {
+  build(projectId, revisionId, { storyboardSha256, exportAfterBuild = false }, replay) {
     if (typeof storyboardSha256 !== 'string' || !SHA256.test(storyboardSha256)) {
       throw new ServiceError(400, 'missing_storyboard_hash', 'Supply the SHA-256 of the storyboard you reviewed.');
     }
@@ -223,11 +247,18 @@ export class Projects {
     const lastBuild = Object.values(project.jobs).findLast(job => job.kind === 'build' && job.revisionId === revisionId);
     const useLocalMotion = project.state === 'build_failed' && lastBuild?.error?.code === 'claude_declined';
     project.approvals[revisionId] ??= { revisionId, storyboardSha256, approvedAt: new Date().toISOString() };
-    return this.#enqueue(project, 'build', { revisionId, buildId: randomUUID(), useLocalMotion }, replay);
+    return this.#enqueue(project, 'build', { revisionId, buildId: randomUUID(), useLocalMotion,
+      exportAfterBuild: exportAfterBuild === true }, replay);
   }
 
   export(projectId, revisionId, buildId, replay) {
     const project = this.#load(projectId);
+    const running = project.jobs[project.activeJobId];
+    if (running?.kind === 'export' && running.revisionId === revisionId && running.buildId === buildId) {
+      const result = { status: 202, body: this.#job(project, running.jobId) };
+      this.#record(project, replay, result);
+      return result;
+    }
     this.#assertIdle(project);
     if (project.currentRevisionId !== revisionId || project.currentBuildId !== buildId) {
       throw conflict('unavailable_build', 'Approve and build the current storyboard before exporting.');
@@ -250,7 +281,8 @@ export class Projects {
       currentRevisionId: project.currentRevisionId, currentBuildId: project.currentBuildId,
       activeJobId: project.activeJobId, storyboardSha256: revision?.storyboardSha256,
       approval: project.approvals[project.currentRevisionId], animationSha256: build?.animationSha256,
-      motionSource: build?.motionSource,
+      motionSource: build?.motionSource, motionReview: build?.motionReview,
+      motionDirection: revision?.motionDirection,
       links: artifactLinks(id, revision, build),
     };
   }
@@ -276,7 +308,11 @@ export class Projects {
   }
 
   #work(mode, directory) {
-    const next = this.#renderQueue.then(() => runWorker(mode, directory));
+    const next = this.#renderQueue.then(async () => {
+      const result = await runWorker(mode, directory);
+      if (!result.imagesSaved) return result;
+      return JSON.parse(readFileSync(join(directory, 'motion-worker-result.json'), 'utf8'));
+    });
     this.#renderQueue = next.catch(() => {});
     return next;
   }
@@ -284,7 +320,7 @@ export class Projects {
   #active(projectId, job) {
     const fresh = this.#load(projectId);
     const active = fresh.jobs[job.jobId];
-    const revisionMatches = job.kind === 'storyboard' ||
+    const revisionMatches = job.kind === 'storyboard' || job.kind === 'full_scene' ||
       fresh.currentRevisionId === (job.kind === 'revision' ? job.baseRevisionId : job.revisionId);
     if (fresh.activeJobId !== job.jobId || active.status !== 'running' || !revisionMatches ||
         active.revisionId !== job.revisionId || active.buildId !== job.buildId ||
@@ -309,7 +345,7 @@ export class Projects {
     job.phase = 'failed';
     project.activeJobId = null;
     project.state = { storyboard: 'storyboard_failed', revision: job.previousState,
-      build: 'build_failed', export: 'preview_ready' }[job.kind];
+      build: 'build_failed', full_scene: 'build_failed', export: 'preview_ready' }[job.kind];
   }
 
   async #execute(projectId, jobId) {
@@ -323,15 +359,23 @@ export class Projects {
     try {
       directory = this.#path(projectId, 'jobs', jobId);
       mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const publish = job.kind === 'storyboard' || job.kind === 'revision'
-        ? await this.#storyboard(project, job, directory)
-        : job.kind === 'build' ? await this.#build(project, job, directory) : await this.#export(project, job, directory);
+      let publish;
+      switch (job.kind) {
+        case 'storyboard':
+        case 'revision': publish = await this.#storyboard(project, job, directory); break;
+        case 'full_scene': publish = await this.#generateFullScene(project, job, directory); break;
+        case 'build': publish = await this.#build(project, job, directory); break;
+        case 'export': publish = await this.#export(project, job, directory); break;
+      }
       const fresh = this.#active(projectId, job);
       if (!fresh) return;
       const result = publish(fresh);
       Object.assign(fresh.jobs[jobId], { status: 'succeeded', phase: 'complete', result });
       fresh.activeJobId = null;
-      this.#save(fresh);
+      if (job.kind === 'full_scene' || (job.kind === 'build' && job.exportAfterBuild)) {
+        this.#enqueue(fresh, 'export', { revisionId: job.revisionId, buildId: job.buildId },
+          { key: randomUUID(), fingerprint: job.buildId });
+      } else this.#save(fresh);
     } catch (error) {
       if (!(error instanceof ServiceError)) console.error(error.message);
       const fresh = this.#active(projectId, job);
@@ -343,15 +387,128 @@ export class Projects {
     }
   }
 
+  #motionAssets(project) {
+    return (project.inputs.assets ?? []).map(asset => {
+      const bytes = readFileSync(this.#path(project.id, 'assets', `${asset.index}.png`));
+      if (sha256(bytes) !== asset.sha256) throw conflict('asset_changed', 'An attachment no longer matches the project.');
+      return { ...asset, bytes };
+    });
+  }
+
+  async #generateFullScene(project, job, directory) {
+    const { id, inputs } = project;
+    const { revisionId, buildId } = job;
+    const assets = this.#motionAssets(project);
+    const htmlPath = join(directory, 'animation.html');
+    const planPath = join(directory, 'shot-plan.json');
+    atomicJson(planPath, { version: 3 });
+    let source, html, clip;
+    const generateAndValidate = async diagnostics => {
+      this.#phase(id, job, diagnostics ? 'repairing_scene' : 'writing_scene');
+      source = await this.#qwen({ ...inputs, assets, previousHtml: diagnostics ? source : undefined, diagnostics });
+      html = fullSceneHtml(source, assets, inputs.exactCopy);
+      writeFileSync(htmlPath, html, { mode: 0o600 });
+      this.#phase(id, job, 'validating_animation');
+      return await this.#work('validate', directory);
+    };
+    try {
+      clip = await generateAndValidate();
+    } catch (error) {
+      if (!(error instanceof ServiceError) || !repairableFullSceneErrors.has(error.code)) throw error;
+      clip = await generateAndValidate(error.message);
+    }
+    atomicJson(planPath, { version: 3, clip });
+    const planSha256 = sha256(readFileSync(planPath));
+    const build = { id: buildId, revisionId, animationSha256: sha256(html), motionSource: 'qwen' };
+    return fresh => {
+      const revision = { id: revisionId, planSha256 };
+      const destination = this.#path(id, 'revisions', revisionId, 'builds', buildId);
+      mkdirSync(destination, { recursive: true, mode: 0o700 });
+      renameSync(planPath, this.#path(id, 'revisions', revisionId, 'shot-plan.json'));
+      renameSync(htmlPath, join(destination, 'animation.html'));
+      fresh.revisions[revisionId] = revision;
+      fresh.builds[buildId] = build;
+      fresh.currentRevisionId = revisionId;
+      fresh.currentBuildId = buildId;
+      fresh.state = 'preview_ready';
+      return { animationSha256: build.animationSha256, links: artifactLinks(id, revision, build) };
+    };
+  }
+
   async #storyboard(project, job, directory) {
     const { id, inputs } = project;
     const { revisionId, baseRevisionId, notes } = job;
     const previousPlan = baseRevisionId && JSON.parse(readFileSync(this.#path(id, 'revisions', baseRevisionId, 'shot-plan.json'), 'utf8'));
-    this.#phase(id, job, 'generating_storyboard');
-    const plan = resolveShotPlan(await this.#provider(project).generateStoryboard({
-      ...inputs, revisionNotes: notes, previousPlan,
-    }), inputs.exactCopy);
-    const html = await storyboardHtml(plan);
+    let plan, html, motionDirection, boardContactSheet;
+    if (inputs.style === 'auto') {
+      const provider = project.mode === 'mock' ? sampleMotion : this.#provider(project);
+      const assets = this.#motionAssets(project);
+      const context = { ...inputs, assets, previousPlan, revisionNotes: notes };
+      this.#phase(id, job, 'choosing_motion');
+      let direction;
+      try {
+        direction = resolveDirection(await provider.chooseMotion(context), assets);
+      } catch (error) {
+        if (project.mode === 'mock' || !['invalid_motion_plan', 'claude_response'].includes(error.code)) throw error;
+        direction = resolveDirection(await provider.chooseMotion({ ...context, diagnostics: error.message }), assets);
+      }
+      let diagnostics, board, creativeReview;
+      const drawBoard = async (draft, source) => {
+        const candidate = resolveMotionStoryboard(draft, direction, assets, inputs.exactCopy);
+        candidate.assetHashes = assets.map(asset => asset.sha256);
+        candidate.storyboardSource = source;
+        atomicJson(join(directory, 'shot-plan.json'), candidate);
+        writeFileSync(join(directory, 'animation.html'), await motionHtml(candidate, assets));
+        this.#phase(id, job, 'rendering_storyboard_stills');
+        const frames = await this.#work('motion-stills', directory);
+        return { plan: candidate, ...frames };
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        this.#phase(id, job, 'generating_storyboard');
+        try {
+          const draft = await provider.planMotion({ ...context, direction, diagnostics });
+          board = await drawBoard(draft, 'scene');
+          break;
+        } catch (error) {
+          if (project.mode === 'mock' || !(error instanceof ServiceError)) throw error;
+          const correctable = ['invalid_motion_plan','invalid_frames','copy_does_not_fit','claude_response','claude_incomplete'].includes(error.code);
+          if (!attempt && correctable) {
+            diagnostics = error.message;
+            continue;
+          }
+          if (!correctable && !error.code.startsWith('claude_')) throw error;
+          board = await drawBoard(composeOutline(direction, assets, inputs.exactCopy), 'outline');
+          break;
+        }
+      }
+      if (board.plan.storyboardSource === 'scene' && provider.reviewStoryboard) {
+        this.#phase(id, job, 'reviewing_storyboard');
+        creativeReview = { status: 'unavailable' };
+        try {
+          creativeReview = await provider.reviewStoryboard({ ...context, ...board });
+          if (creativeReview.status === 'revise') {
+            this.#phase(id, job, 'refining_storyboard');
+            const revised = await provider.planMotion({ ...context, direction, diagnostics: creativeReview.notes, renderedDraft: board });
+            board = await drawBoard(revised, 'scene');
+            creativeReview = { status: 'refined' };
+          }
+        } catch (error) {
+          if (!(error instanceof ServiceError)) throw error;
+          // A review or revision outage leaves the valid board available for the user to inspect.
+        }
+      }
+      plan = board.plan;
+      boardContactSheet = board.contactSheet;
+      html = await motionStoryboardHtml(plan, board.stills, creativeReview);
+      motionDirection = { style: direction.style, name: motionStyles[direction.style], reason: direction.reason,
+        durationSeconds: direction.durationSeconds, fps: plan.clip.fps };
+    } else {
+      this.#phase(id, job, 'generating_storyboard');
+      plan = resolveShotPlan(await this.#provider(project).generateStoryboard({
+        ...inputs, revisionNotes: notes, previousPlan,
+      }), inputs.exactCopy);
+      html = await storyboardHtml(plan);
+    }
     writeFileSync(join(directory, 'storyboard.html'), html);
     this.#phase(id, job, 'validating_storyboard');
     await this.#work('storyboard', directory);
@@ -360,8 +517,14 @@ export class Projects {
       mkdirSync(destination, { recursive: true });
       const planPath = join(destination, 'shot-plan.json');
       atomicJson(planPath, plan);
+      let boardFramesSha256;
+      if (boardContactSheet) {
+        const framesPath = join(destination, 'board-frames.json');
+        atomicJson(framesPath, boardContactSheet);
+        boardFramesSha256 = sha256(readFileSync(framesPath));
+      }
       renameSync(join(directory, 'storyboard.html'), join(destination, 'storyboard.html'));
-      const revision = { id: revisionId, baseRevisionId, notes,
+      const revision = { id: revisionId, baseRevisionId, notes, motionDirection, boardFramesSha256,
         storyboardSha256: sha256(html), planSha256: sha256(readFileSync(planPath)) };
       fresh.revisions[revisionId] = revision;
       fresh.currentRevisionId = revisionId;
@@ -369,6 +532,91 @@ export class Projects {
       fresh.state = 'awaiting_approval';
       return { storyboardSha256: revision.storyboardSha256, links: artifactLinks(id, revision) };
     };
+  }
+
+  async #buildMotion(project, job, directory, plan) {
+    const provider = project.mode === 'mock' ? sampleMotion : this.#provider(project);
+    const assets = this.#motionAssets(project);
+    if (JSON.stringify(assets.map(asset => asset.sha256)) !== JSON.stringify(plan.assetHashes)) {
+      throw conflict('asset_changed', 'An attachment no longer matches the approved storyboard.');
+    }
+    const validateMotion = async choreography => {
+      const html = await motionHtml(plan, assets, choreography);
+      writeFileSync(join(directory, 'animation.html'), html);
+      this.#phase(project.id, job, 'validating_animation');
+      const frames = await this.#work('validate', directory);
+      return { html, frames };
+    };
+    const revision = project.revisions[job.revisionId];
+    let approvedFrames;
+    if (revision.boardFramesSha256) {
+      const bytes = readFileSync(this.#path(project.id, 'revisions', job.revisionId, 'board-frames.json'));
+      if (sha256(bytes) !== revision.boardFramesSha256) {
+        throw conflict('storyboard_changed', 'The stored storyboard frames do not match this revision.');
+      }
+      approvedFrames = JSON.parse(bytes);
+    }
+    let diagnostics, choreography, reviewFrames, earlier;
+    let local = job.useLocalMotion;
+    const keepEarlier = () => {
+      writeFileSync(join(directory, 'animation.html'), earlier.html);
+      return earlier;
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!local) {
+        this.#phase(project.id, job, attempt ? 'repairing_animation' : 'generating_animation');
+        try {
+          choreography = resolveChoreography(await provider.choreographMotion({
+            plan, brief: project.inputs.brief, revisionNotes: revision.notes, approvedFrames,
+            diagnostics, previousChoreography: choreography, reviewFrames,
+          }), plan);
+        } catch (error) {
+          if (!(error instanceof ServiceError) || (!error.code.startsWith('claude_') && error.code !== 'invalid_motion_plan')) throw error;
+          if (earlier) return keepEarlier();
+          if (!attempt && ['invalid_motion_plan','claude_response','claude_incomplete'].includes(error.code)) {
+            diagnostics = error.message;
+            continue;
+          }
+          local = true;
+        }
+      }
+      if (local) this.#phase(project.id, job, 'building_local_motion');
+      let candidate;
+      try {
+        candidate = await validateMotion(local ? undefined : choreography);
+      } catch (error) {
+        if (local || !repairableSceneErrors.has(error.code)) throw error;
+        if (earlier) return keepEarlier();
+        if (!attempt) {
+          diagnostics = error.message;
+          continue;
+        }
+        local = true;
+        candidate = await validateMotion();
+      }
+      const result = { html: candidate.html, motionSource: local ? 'local' : project.mode };
+      if (!provider.reviewMotion || (local && !plan.beats[0].actions)) {
+        return { ...result, motionReview: { status: 'technical' } };
+      }
+      this.#phase(project.id, job, 'reviewing_frames');
+      let review;
+      try { review = await provider.reviewMotion({ plan, ...candidate.frames }); }
+      catch (error) {
+        if (!(error instanceof ServiceError)) throw error;
+        return { ...result, motionReview: { status: 'technical' } };
+      }
+      if (review.status === 'pass') return { ...result, motionReview: { status: 'reviewed', notes: review.notes } };
+      const suggested = { ...result, motionReview: { status: 'revision_suggested', notes: review.notes } };
+      if (review.status === 'repair' && !attempt && !local) {
+        earlier = suggested;
+        diagnostics = review.notes;
+        reviewFrames = candidate.frames;
+        continue;
+      }
+      // A structural change goes through a new approval.
+      return suggested;
+    }
+
   }
 
   async #build(project, job, directory) {
@@ -385,6 +633,22 @@ export class Projects {
     }
     const approvedStoryboard = JSON.parse(planBytes);
     writeFileSync(join(directory, 'shot-plan.json'), planBytes);
+    const saveBuild = (html, motionSource, motionReview) => fresh => {
+      const destination = this.#path(id, 'revisions', revisionId, 'builds', buildId);
+      mkdirSync(destination, { recursive: true });
+      renameSync(join(directory, 'animation.html'), join(destination, 'animation.html'));
+      const build = { id: buildId, revisionId, storyboardSha256: approval.storyboardSha256,
+        animationSha256: sha256(html), motionSource, motionReview };
+      fresh.builds[buildId] = build;
+      fresh.currentBuildId = buildId;
+      fresh.state = 'preview_ready';
+      return { animationSha256: build.animationSha256, motionSource, motionReview, links: artifactLinks(id, fresh.revisions[revisionId], build) };
+    };
+    if (approvedStoryboard.version === 2) {
+      const { html, motionSource = project.mode, motionReview } =
+        await this.#buildMotion(project, job, directory, approvedStoryboard);
+      return saveBuild(html, motionSource, motionReview);
+    }
     const provider = this.#provider(project);
     let motionSource = job.useLocalMotion ? 'local' : project.mode;
     const localMotion = () => {
@@ -419,16 +683,7 @@ export class Projects {
       this.#phase(id, job, 'repairing_animation');
       html = await generateAndValidate({ code: error.code, message: error.message });
     }
-    return fresh => {
-      const destination = this.#path(id, 'revisions', revisionId, 'builds', buildId);
-      mkdirSync(destination, { recursive: true });
-      renameSync(join(directory, 'animation.html'), join(destination, 'animation.html'));
-      const build = { id: buildId, revisionId, storyboardSha256: approval.storyboardSha256, animationSha256: sha256(html), motionSource };
-      fresh.builds[buildId] = build;
-      fresh.currentBuildId = buildId;
-      fresh.state = 'preview_ready';
-      return { animationSha256: build.animationSha256, motionSource, links: artifactLinks(id, fresh.revisions[revisionId], build) };
-    };
+    return saveBuild(html, motionSource);
   }
 
   async #export(project, job, directory) {
@@ -437,6 +692,11 @@ export class Projects {
     const build = project.builds[buildId];
     const html = readFileSync(this.#path(id, 'revisions', revisionId, 'builds', buildId, 'animation.html'));
     if (sha256(html) !== build.animationSha256) throw conflict('animation_changed', 'The stored animation does not match the validated build.');
+    const plan = readFileSync(this.#path(id, 'revisions', revisionId, 'shot-plan.json'));
+    if (sha256(plan) !== project.revisions[revisionId].planSha256) {
+      throw conflict('storyboard_changed', 'The stored shot plan has changed. Request a new storyboard revision.');
+    }
+    writeFileSync(join(directory, 'shot-plan.json'), plan);
     writeFileSync(join(directory, 'animation.html'), html);
     this.#phase(id, job, 'rendering_mp4');
     const format = await this.#work('export', directory);

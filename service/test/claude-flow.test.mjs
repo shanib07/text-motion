@@ -9,7 +9,7 @@ import { CLAUDE_MODEL, claudeProvider, opusTokensProvider } from '../claude.mjs'
 import { ServiceError, sha256 } from '../contract.mjs';
 import { Projects } from '../projects.mjs';
 import { mockProvider } from '../provider.mjs';
-import { validateSceneCode } from '../scene-code.mjs';
+import { validateMotionFunction, validateSceneCode } from '../scene-code.mjs';
 import { brief, exactCopy, revisionNotes, style } from './fixtures.mjs';
 
 const fakeKey = 'sk-ant-local-test-fixture';
@@ -79,6 +79,34 @@ test('OpusTokens uses its own bearer token and pinned Messages endpoint', async 
   assert.deepEqual(requests, ['https://api-router.opustokens.workers.dev/v1/models', 'https://api-router.opustokens.workers.dev/v1/messages?beta=true']);
 });
 
+test('automatic motion picks supported gateway models and shares discovery', async () => {
+  let discoveries = 0;
+  const requestModels = [];
+  const adapter = opusTokensProvider({ token: 'sk-local-route-fixture', send: async (_url, options) => {
+    if (options.method === 'GET') {
+      discoveries++;
+      return Response.json({ data: [
+        { id: CLAUDE_MODEL }, { id: 'claude-sonnet-5' }, { id: 'claude-haiku-5-5' }, { id: 'claude-haiku-4-5-20251001' },
+      ] });
+    }
+    const request = JSON.parse(options.body);
+    requestModels.push(request.model);
+    return response({ style: 'kinetic' });
+  } });
+  const [first, second] = await Promise.all([adapter.motionModels(), adapter.motionModels()]);
+  assert.deepEqual(first, {
+    direction: 'claude-haiku-4-5-20251001',
+    storyboard: 'claude-sonnet-5',
+    choreography: CLAUDE_MODEL,
+    review: 'claude-sonnet-5',
+  });
+  assert.deepEqual(second, first);
+  await adapter.checkAccess();
+  await adapter.chooseMotion({ brief, assets: [] });
+  assert.deepEqual(requestModels, ['claude-haiku-4-5-20251001']);
+  assert.equal(discoveries, 1);
+});
+
 test('OpusTokens surfaces a retryable error when the message contains a gateway rate limit', async () => {
   const adapter = opusTokensProvider({ token: 'sk-local-gateway-fixture', send: async () => {
     const events = [
@@ -101,6 +129,18 @@ test('scene code accepts numeric drawing logic and rejects browser access', () =
     safeScene.replace('x: 0.5', 'x: Math.constructor("return 1")()'),
     `${safeScene}\nfetch("https://example.invalid");`,
   ]) assert.throws(() => validateSceneCode(generated), { code: 'invalid_scene' });
+});
+
+test('authored motion is restricted to deterministic numeric functions', () => {
+  const program = 'function deform(t,u,x,y) { const wave = Math.sin(u + t + x); return { y: wave * .2 }; }';
+  assert.equal(validateMotionFunction(program, 'deform'), program);
+  for (const invalid of [
+    'function motion(t) { return { x: document.body }; }',
+    'function motion(t) { return { [t]: .2 }; }',
+    'function motion(t) { return { __proto__: .4 }; }',
+    'function motion(t) { while (true) {} return { x: t }; }',
+    'function motion(t) { return { x: Math.random() }; }',
+  ]) assert.throws(() => validateMotionFunction(invalid, 'motion'), { code: 'invalid_motion_plan' });
 });
 
 test('a declined build exports the approved storyboard with local motion', { timeout: 90000 }, async t => {

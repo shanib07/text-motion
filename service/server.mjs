@@ -5,26 +5,28 @@ import { fileURLToPath } from 'node:url';
 import { ServiceError, sha256 } from './contract.mjs';
 import { Projects } from './projects.mjs';
 import { configuredClaudeProvider } from './claude.mjs';
+import { qwenProvider } from './qwen.mjs';
+import { maxCreateBody } from './motion.mjs';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 8787);
 const DATA = process.env.MOTION_DATA_DIR ?? fileURLToPath(new URL('./data', import.meta.url));
 const mode = process.env.MOTION_PROVIDER ?? 'mock';
-const modeLabels = new Map([['mock', 'mock'], ['claude', 'Claude Opus 5.5'], ['opustokens', 'Claude Opus 5.5 via OpusTokens']]);
+const modeLabels = new Map([['mock', 'mock'], ['claude', 'Claude'], ['opustokens', 'Claude via OpusTokens'], ['qwen', 'Qwen4 Max']]);
 
 function json(response, status, body) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(body));
 }
 
-async function requestBody(request) {
+async function requestBody(request, limit = 32 * 1024) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size <= 32 * 1024) chunks.push(chunk);
+    if (size <= limit) chunks.push(chunk);
   }
-  if (size > 32 * 1024) throw new ServiceError(400, 'request_too_large', 'The request is too large.');
+  if (size > limit) throw new ServiceError(400, 'request_too_large', 'The request is too large.');
   if (size === 0) return {};
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
     throw new ServiceError(400, 'expected_json', 'Send the request body as application/json.');
@@ -62,6 +64,7 @@ function mutation(projects, route, body, replay) {
 
 function read(projects, response, route) {
   const [, projectId, group, revisionId, artifact, buildId, name] = route;
+  if (route.length === 1) return json(response, 200, { directVideo: mode === 'qwen' });
   if (route.length === 2) return json(response, 200, projects.snapshot(projectId));
   if (route.length === 4 && group === 'jobs') return json(response, 200, projects.job(projectId, revisionId));
   if (group === 'revisions') {
@@ -69,7 +72,11 @@ function read(projects, response, route) {
       return sendArtifact(response, projects.artifact(projectId, revisionId, undefined, artifact), artifact);
     }
     if (route.length === 7 && artifact === 'builds' && ['animation.html', 'output.mp4'].includes(name)) {
-      return sendArtifact(response, projects.artifact(projectId, revisionId, buildId, name), name);
+      const path = projects.artifact(projectId, revisionId, buildId, name);
+      if (name === 'animation.html' && projects.snapshot(projectId).mode === 'qwen') {
+        response.setHeader('Content-Disposition', 'attachment; filename="animation.html"');
+      }
+      return sendArtifact(response, path, name);
     }
   }
   throw new ServiceError(404, 'not_found', 'This route is unavailable.');
@@ -91,7 +98,7 @@ const server = createServer(async (request, response) => {
     if (typeof key !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(key)) {
       throw new ServiceError(400, 'missing_idempotency_key', 'Supply an Idempotency-Key for this request.');
     }
-    const body = await requestBody(request);
+    const body = await requestBody(request, route.length === 1 ? maxCreateBody : undefined);
     const fingerprint = sha256(`${path}\n${JSON.stringify(body)}`);
     const result = projects.replay(key, fingerprint) ?? mutation(projects, route, body, { key, fingerprint });
     return json(response, result.status, result.body);
@@ -111,11 +118,13 @@ const server = createServer(async (request, response) => {
 
 server.on('error', error => { console.error(error.message); process.exitCode = 1; });
 try {
-  if (!modeLabels.has(mode)) throw new Error('Set MOTION_PROVIDER to mock, claude or opustokens.');
-  const claude = mode === 'mock' ? undefined : configuredClaudeProvider(mode);
+  if (!modeLabels.has(mode)) throw new Error('Set MOTION_PROVIDER to mock, claude, opustokens or qwen.');
+  const claude = ['claude', 'opustokens'].includes(mode) ? configuredClaudeProvider(mode) : undefined;
+  const qwen = mode === 'qwen'
+    ? qwenProvider({ apiKey: process.env.DASHSCOPE_API_KEY, workspace: process.env.DASHSCOPE_WORKSPACE_ID }) : undefined;
   server.listen(PORT, HOST, () => {
     try {
-      projects = new Projects(DATA, { mode, claude });
+      projects = new Projects(DATA, { mode, claude, qwen });
       console.log(`Text Motion ${modeLabels.get(mode)} service listening at http://${HOST}:${server.address().port}`);
     } catch (error) {
       console.error(error.message);

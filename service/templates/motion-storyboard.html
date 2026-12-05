@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text Motion storyboard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f7f5f1; color: #1d2025; font: 15px/1.44 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+  main { max-width: 1360px; margin: auto; padding: 24px clamp(16px, 4vw, 58px) 48px; }
+  header { margin: 0 0 28px; }
+  .board-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    border-bottom: 1px solid #d6d2c9; padding-bottom: 9px; font-size: 12px; font-weight: 650; color: #515148; }
+  .board-meta span:first-child { color: #4d3c78; }
+  h1 { margin: 12px 0 6px; max-width: 24ch; font-size: clamp(34px, 7vw, 72px);
+    font-weight: 820; line-height: .98; letter-spacing: -.05em; overflow-wrap: anywhere; }
+  header p { max-width: 74ch; color: #514e47; }
+  header .style { color: #2b2830; font-weight: 630; }
+  .ending { font-size: 13px; }
+  p { margin: 0 0 7px; overflow-wrap: anywhere; }
+  p:last-child { margin-bottom: 0; }
+  .status { width: fit-content; background: #ebe5f4; color: #44305c; padding: 5px 9px; border-radius: 5px; font-size: 12px; }
+  .board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(12px, 2vw, 26px); row-gap: 25px; }
+  .shot-art { border: 1px solid #dedbd3; border-radius: 8px; overflow: hidden; background: #fff; }
+  .frame { display: block; width: 100%; height: auto; aspect-ratio: 9/16; object-fit: contain; }
+  .shot-details { min-width: 0; padding-top: 8px; }
+  .time { display: flex; align-items: center; gap: 6px; margin: 0 0 5px; color: #515148; font-size: 11px;
+    font-weight: 550; font-variant-numeric: tabular-nums; }
+  .shot-number { display: grid; place-items: center; min-width: 23px; min-height: 22px; padding: 1px 4px; border-radius: 4px;
+    color: #4d3c78; background: #ebe5f4; font-weight: 750; }
+  h2 { margin: 0 0 6px; font-size: 15px; line-height: 1.21; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .shot-details p { color: #514e47; font-size: 12px; }
+  .shot-details .copy { color: #24222b; white-space: pre-wrap; }
+  .shot-details .motion strong { color: #342651; }
+  .shot-details .transition strong { color: #25504a; }
+  @media (min-width: 680px) {
+    .board { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .shot-details p { font-size: 14px; }
+  }
+  @media (min-width: 1000px) {
+    .board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (max-width: 340px) {
+    .board { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <!-- DIRECTION -->
+  <section class="board" aria-label="Numbered storyboard"><!-- CARDS --></section>
+</main>
+</body>
+</html>

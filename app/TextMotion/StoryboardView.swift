@@ -9,9 +9,15 @@ struct StoryboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Revision \(project.revisionNumber)")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("Storyboard revision")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Revision \(project.revisionNumber)")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("Storyboard revision")
+                    if let direction = project.motionDirection {
+                        Text("\(direction.name)  ·  \(direction.durationSeconds) s")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 if project.isSample { SampleLabel() }
             }

@@ -124,13 +124,17 @@ struct ArtifactWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = artifact.kind == .animation
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = artifact.kind != .storyboard
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if artifact.kind == .scene {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "window.textMotionNative = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
-        view.scrollView.isScrollEnabled = artifact.kind == .storyboard
+        view.scrollView.isScrollEnabled = artifact.kind == .storyboard || artifact.kind == .document
         view.scrollView.contentInsetAdjustmentBehavior = .never
         context.coordinator.load(in: view)
         return view
@@ -208,12 +212,14 @@ struct ArtifactWebView: UIViewRepresentable {
             guard let playback else { onState(.ready); return }
             task = Task {
                 do {
-                    let result = try await webView.callAsyncJavaScript("""
+                    let prepare = artifact.kind == .scene ? "return await window.textMotionPrepare();" : """
                     await Promise.race([window.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('Preview timed out')), 8000))]);
                     return window.TOTAL;
-                    """, contentWorld: .page)
+                    """
+                    let result = try await webView.callAsyncJavaScript(prepare, contentWorld: .page)
                     guard !Task.isCancelled, !stopped else { return }
-                    guard let duration = result as? Double, duration == 10 else { onState(.failed); return }
+                    guard let duration = result as? Double, duration.isFinite,
+                          artifact.duration == nil || duration == artifact.duration else { onState(.failed); return }
                     playback.attach(webView, duration: duration)
                     onState(.ready)
                 } catch {

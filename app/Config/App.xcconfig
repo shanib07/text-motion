@@ -9,3 +9,5 @@ INFOPLIST_KEY_UILaunchScreen_Generation = YES
 INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait
 TARGETED_DEVICE_FAMILY = 1
 SUPPORTS_MACCATALYST = NO
+
+#include? "Phone.local.xcconfig"

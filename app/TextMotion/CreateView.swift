@@ -1,7 +1,10 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct CreateView: View {
     @Bindable var project: ProjectModel
+    @State private var choosingImages = false
+    @State private var showingProvider = false
     @FocusState private var focusedField: String?
 
     var body: some View {
@@ -9,7 +12,7 @@ struct CreateView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Text Motion").font(.system(.largeTitle, design: .default).weight(.bold))
-                    Text("Clean Typography  ·  10 seconds  ·  9:16")
+                    Text(project.usesSceneAPI ? "\(project.sceneProvider.name)  ·  9:16" : "Paired Mac  ·  9:16")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -17,6 +20,7 @@ struct CreateView: View {
                       value: $project.brief, height: 144)
                 field("Exact on-screen copy", placeholder: "Optional. Enter the words as they should appear.",
                       value: $project.exactCopy, height: 116)
+                attachments
                 ProjectStatus(project: project)
             }
             .padding(20)
@@ -24,9 +28,13 @@ struct CreateView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(MotionTheme.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
-            Button("Create Storyboard") {
+            Button(project.usesSceneAPI || project.generatesVideoDirectly ? "Generate Video" : "Create Storyboard") {
                 focusedField = nil
-                project.create()
+                if project.usesSceneAPI && SceneCredentials.key(for: project.sceneProvider) == nil {
+                    showingProvider = true
+                } else {
+                    project.create()
+                }
             }
             .buttonStyle(MotionButtonStyle())
             .disabled(!project.canCreate)
@@ -34,6 +42,10 @@ struct CreateView: View {
             .padding(.vertical, 10)
             .background(MotionTheme.background)
         }
+        .task(id: project.sceneProvider) { await project.loadServiceMode() }
+        .sheet(isPresented: $showingProvider) { SceneProviderSettings(project: project) }
+        .fileImporter(isPresented: $choosingImages, allowedContentTypes: [.image], allowsMultipleSelection: true,
+                      onCompletion: project.importAttachments)
         .navigationTitle("Create")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -41,6 +53,43 @@ struct CreateView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { focusedField = nil }
                 }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink("Playground") { PlaygroundView(project: project) }
+                        .disabled(project.isBusy || project.importingImages)
+                }
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Button("AI Provider", systemImage: "gearshape") { showingProvider = true }
+                    .disabled(project.isBusy)
+            }
+        }
+    }
+
+    private var attachments: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Reference images").font(.headline)
+            Text("Attach artwork to animate, or a reference for the look. Mention where a logo or screenshot should appear.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            ForEach(project.attachments) { attachment in
+                HStack {
+                    Text(attachment.name).lineLimit(1)
+                    Spacer()
+                    Button(role: .destructive) { project.removeAttachment(attachment.id) } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                    .accessibilityLabel("Remove \(attachment.name)")
+                    .disabled(project.isBusy)
+                }
+            }
+            if project.importingImages {
+                ProgressView("Importing images…")
+            } else {
+                Button("Attach Images", systemImage: "paperclip") {
+                    focusedField = nil
+                    choosingImages = true
+                }
+                .disabled(project.attachments.count >= 4 || project.isBusy)
             }
         }
     }

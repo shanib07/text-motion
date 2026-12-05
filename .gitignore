@@ -4,6 +4,9 @@
 /service/.env.local.*
 /service/.env.opustokens
 /service/.env.opustokens.*
+/service/.env.qwen
+/service/.env.qwen.*
 /saas-animation v2.skill
 .DS_Store
 xcuserdata/
+/app/Config/Phone.local.xcconfig*

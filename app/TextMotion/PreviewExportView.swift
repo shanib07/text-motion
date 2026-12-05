@@ -9,15 +9,48 @@ struct PreviewExportView: View {
     @State private var attempt = 0
 
     var body: some View {
+        if project.isDirectVideo {
+            directVideo
+        } else {
+            storyboardPreview
+        }
+    }
+
+    private var directVideo: some View {
+        VStack(spacing: 16) {
+            if let video = project.video {
+                GeneratedVideoPlayer(url: video)
+                    .id(video)
+                    .clipShape(.rect(cornerRadius: 14))
+                share(video)
+            } else if !project.isBusy {
+                Button("Export MP4", action: project.export)
+                    .buttonStyle(MotionButtonStyle())
+            }
+            ProjectStatus(project: project)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(MotionTheme.background.ignoresSafeArea())
+        .navigationTitle("Video")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("New Video", action: project.showCreate).disabled(project.isBusy)
+            }
+        }
+    }
+
+    private var storyboardPreview: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("1080 × 1920  ·  30 fps")
+                Text("1080 × 1920  ·  \(project.motionDirection?.fps ?? 30) fps")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if project.isSample { SampleLabel() }
                 else if project.usesLocalMotion {
-                    Text("Local motion")
+                    Text("Storyboard motion")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -47,6 +80,17 @@ struct PreviewExportView: View {
                     Button("Reload Preview") {
                         webFailure = false
                         attempt += 1
+                    }
+                }
+                if let review = project.motionReview {
+                    if review.status == "revision_suggested" {
+                        Text(review.notes ?? "Frame review suggests revising this storyboard.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Review Storyboard", action: project.showStoryboard).disabled(project.isBusy)
+                    } else {
+                        Text(review.status == "reviewed" ? "Rendered frames reviewed" : "Technical checks only")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("Frame review status")
                     }
                 }
                 ProjectStatus(project: project)
@@ -102,15 +146,32 @@ struct PreviewExportView: View {
                 Button("Play MP4") { showingVideo = true }
                     .buttonStyle(MotionButtonStyle(primary: false))
 
-                ShareLink(item: video) { Label("Share MP4", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(MotionButtonStyle())
-                    .accessibilityIdentifier("Share MP4")
+                share(video)
             }
         } else {
             Button("Export MP4", action: project.export)
                 .buttonStyle(MotionButtonStyle())
                 .disabled(project.isBusy)
         }
+    }
+
+    private func share(_ video: URL) -> some View {
+        ShareLink(item: video) { Label("Share MP4", systemImage: "square.and.arrow.up") }
+            .buttonStyle(MotionButtonStyle())
+            .accessibilityIdentifier("Share MP4")
+    }
+}
+
+private struct GeneratedVideoPlayer: View {
+    @State private var player: AVPlayer
+
+    init(url: URL) {
+        _player = State(initialValue: AVPlayer(url: url))
+    }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .onDisappear { player.pause() }
     }
 }
 

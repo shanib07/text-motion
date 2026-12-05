@@ -1,10 +1,10 @@
 # Text Motion
 
-Text Motion is a planned native SwiftUI iPhone app for making short typography animations from a written brief. Its first style, Clean Typography, turns the brief and optional exact on-screen copy into a five-beat storyboard. The user approves that storyboard before the app builds the animation. The app previews the animation on the iPhone Simulator and asks a local Mac service to export a vertical MP4.
+Text Motion makes short vertical motion graphics from a written brief, with optional reference images and exact on-screen copy. Choose Kimi K3.1 Pro via NVIDIA, Kimi K3, or Qwen4 Max in **AI Provider**, then tap **Generate Video**. The iPhone sends the brief and SaaS Animation instructions to the model and plays the returned HTML. The **Paired Mac** option supports the existing MP4 export and storyboard workflows.
 
 ## Current phase
 
-The local Node service supports a credential-free mock mode and a Claude Opus 5.5 mode. The SwiftUI app uses the same flow in both modes to create and revise a storyboard, approve and preview the animation, then download and share the MP4. See the verified runs and remaining work in the [current-state log](docs/current-state.md).
+The optional Mac service supports a credential-free mock, Claude and OpusTokens for storyboard-led projects, and Qwen4 Max for one-tap MP4 generation. See the verified Mac service runs in the [current-state log](docs/current-state.md).
 
 ## Project structure
 
@@ -14,9 +14,27 @@ The local Node service supports a credential-free mock mode and a Claude Opus 5.
 | `service/` | Local Node API, mock and eventual live provider, templates, Chrome and FFmpeg worker, and tests |
 | `docs/` | MVP scope, architecture, current state, implementation milestones, and testing |
 
-Generated projects live under `service/data/`. `saas-animation v2.skill` is the workflow reference.
+Generated projects live under `service/data/`. `saas-animation v2.skill` is the source reference. The service bundles the browser-motion guidance it sends to Claude under `service/prompts/saas-animation/`.
 
-## Running the project
+## Run directly on iPhone
+
+1. Run `npm ci --ignore-scripts` from `service/` before building in Xcode. The iPhone app bundles the skill prompts and the pinned Three.js package from this folder.
+2. Build and run Text Motion on the iPhone. Open **AI Provider**, choose your model, and enter its API key. **Kimi K3.1 Pro · NVIDIA** uses a key from NVIDIA Build. **Kimi K3** uses a Moonshot Platform key. **Qwen4 Max** uses an Alibaba Model Studio key and your Singapore workspace ID. The app keeps the key in the iPhone Keychain.
+3. Enter a brief and tap **Generate Video**. The phone calls the provider over the internet, then loads the generated scene in its local preview. Use **Share HTML** to save a copy with its assets and playback code. The Mac service is only needed when **Paired Mac** is selected.
+
+If NVIDIA’s Kimi endpoint is unavailable, tap **Generate with Step 5** to submit the same brief through NVIDIA’s vision-capable Step 5 Preview. Both NVIDIA models use the same key already saved in Keychain.
+
+Open **Playground** from Create to test a model request. Edit the brief in **Input**, then tap **Inspect Request** to see the full payload before sending. **Send Request** uses the same payload builder as **Generate Video**. Watch NVIDIA’s output in **Answer** and its events and errors in **Raw**. NVIDIA streams can keep running past ten minutes while data arrives. Tap **Cancel Request** to stop a run.
+
+Use **HTML → Copy HTML** to copy the model’s source, or tap **Preview HTML** to open the scene player. In **Preview**, paste self-contained HTML and tap **Play Pasted HTML** to view it locally without sending a model request.
+
+### Transfer an NVIDIA key once without typing it on the iPhone
+
+For a personal development build, connect the iPhone to Xcode and run `npm run setup:nvidia-phone` in `service/` to stage the key privately. With the Debug build installed, copy `service/data/iphone/nvidia-key-handoff.json` into `Library/nvidia-key-handoff.json` in the app’s data container using `xcrun devicectl device copy to`.
+
+Open Text Motion to save the key in the iPhone Keychain and select **Kimi K3.1 Pro · NVIDIA**. The app removes the temporary file from the iPhone. Once it confirms the import, remove the staged Mac copy. Future NVIDIA generations use the stored key directly, with the Mac off.
+
+## Running the Mac service
 
 On the Mac, use Node 22.9 or newer, Google Chrome, and FFmpeg with `libx264` and `ffprobe` on `PATH`. From the workspace root, run the credential-free test with the commands below.
 
@@ -28,9 +46,40 @@ env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY npm test
 
 Use `npm start` from `service/` to start the mock API at `http://127.0.0.1:8787`. To keep the test's storyboard and MP4, run `MOTION_TEST_DATA_DIR=data npm test`. The test starts its own loopback listener and unsets both provider keys in the service process. Set `CHROME` to the Chrome executable if it is installed outside the default Google Chrome app bundle.
 
-With the service running, open `app/TextMotion.xcodeproj`, select the **TextMotion** scheme and an iPhone Simulator, then choose **Product → Run**. With the mock service running, use **Product → Test** to run the Simulator workflow. The app uses the loopback service in the Debug build.
+With the service running, open `app/TextMotion.xcodeproj`, select the **TextMotion** scheme and an iPhone Simulator, then choose **Product → Run**. Choose **Paired Mac** in **AI Provider** to connect to the loopback service. With the mock service running, use **Product → Test** to run the Simulator workflow.
 
-## Run with Claude Opus 5.5
+## Personal iPhone build
+
+Select **Paired Mac** in **AI Provider** for this workflow.
+
+Start the renderer on your Mac in the provider mode you use. In a second terminal in `service/`, run `npm run iphone`. This starts the paired HTTPS listener on port 8788 and prepares the local Xcode configuration. Build the TextMotion scheme for your phone. Keep the phone and Mac on the same local network and allow Text Motion to connect when iOS asks. The Simulator continues to use port 8787. Keep both Mac processes running while generating and exporting.
+
+The personal device build pins the Mac's TLS certificate and includes a private pairing credential. The Claude API key stays on the Mac. Keep the generated phone build personal. The pairing configuration and private key are excluded from Git.
+
+## From brief to video
+
+1. Send a brief, optional exact copy, and up to four images. Claude selects a treatment, designs the ending, and sketches each shot using editable vector paths, timing, and a role for each attachment.
+2. The storyboard request sends the complete original `SKILL.md` and the relevant browser references. Claude designs the artwork, camera framing, and motion for the brief. It can write numeric scene functions for layer gestures, changing vector contours, and the path of a shared object between shots. Claude chooses a representative moment for each shot. The Mac draws numbered frames with the saved assets. Claude reviews the contact sheet when available, with one chance to refine visible problems before the board is shown. If detailed layout is unavailable, the board is labeled as an outline. Request changes or use **Approve & Build**.
+3. Approval records that revision and starts choreography. The Mac executes the approved artwork and timed movements. Claude can write custom movement between the approved frames using the storyboard artwork and rendered contact sheets. The service checks that the build preserves those stills. If the build request fails, the approved scene still plays.
+4. The Mac checks the timeline and samples signature moves, holds, and transition boundaries. Claude reviews the sheets when available. When Claude requests a motion repair, it gets the rendered frames and its previous scene for one revision. A suggested layout change is shown with the preview and can be requested through the storyboard.
+5. The preview opens while the Mac encodes H.264. The service checks decoded frames against the preview before the phone offers **Play MP4** and **Share MP4**. Export retries reuse the validated animation.
+
+## Run Qwen4 Max with the paired Mac
+
+Use a Singapore workspace in Alibaba Cloud Model Studio. Setup stores the workspace ID and API key in the ignored `service/.env.qwen` file with owner-only permissions.
+
+```sh
+cd service
+npm install --ignore-scripts
+npm run setup:qwen
+npm run start:qwen
+```
+
+Stop any other Text Motion service on port 8787 before starting Qwen mode. Build or reopen the iPhone app, enter a brief, and tap **Generate Video**. For a physical iPhone, run `npm run iphone` in a second Terminal as described above.
+
+The service sends the brief and reference images to Qwen4 Max with the bundled SaaS Animation guidance and thinking enabled. Qwen writes the complete HTML, CSS, and JavaScript. The Mac runs the page with local Three.js and checks its frame output. A fixable rendering error can trigger one additional Qwen request. The service keeps the validated source and renders the silent 1080 × 1920 MP4 in the background. **Share MP4** saves or sends the finished file. Retrying an interrupted export uses the saved scene.
+
+## Run with Claude
 
 In Terminal, run the setup command below. Paste the Claude Console API key at the hidden prompt and press Return. Setup saves the key in `service/.env.local` with owner-only file permissions. The service reads it on launch. Run `npm run setup:claude` again to replace the key.
 
@@ -42,15 +91,15 @@ npm run check:claude
 npm run start:claude
 ```
 
-`check:claude` checks access to `claude-opus-5-5` without asking the model to generate anything. Stop any running mock service before starting Claude on the same port. Open the Simulator app and create a **new** project. Each project keeps the mode it was created in. Claude receives the brief and optional exact copy at storyboard generation, then the approved shot plan when you tap **Approve & Build**. Those requests use your Claude API credits. MP4 export runs locally. [Claude model access reference](https://platform.claude.com/docs/en/api/models/retrieve), [Claude Opus 5.5 model ID](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide)
+`check:claude` checks access to `claude-opus-5-5` and displays the automatic motion routes without generating anything. Automatic motion defaults to Haiku 5.5 for style selection, Sonnet 5.5 for storyboards and image review, and Opus 5.5 for choreography. Stop any running mock service before starting Claude on the same port. Open the Simulator app and create a **new** project. Each project keeps the mode it was created in. Claude receives the brief, optional exact copy, and any attached image previews when choosing a direction and planning the storyboard. **Approve & Build** sends the approved shot plan for choreography. The service renders the frames locally and sends labeled stills for visual review when the provider supports image input. Those requests use your Claude API credits. MP4 export runs locally. [Claude model access reference](https://platform.claude.com/docs/en/api/models/retrieve), [Claude Opus 5.5 model ID](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide)
 
 Try “Make a vertical launch teaser for a quiet note-taking app. Start calm, build to the word ‘focus,’ and finish with a centered title.” Enter any exact lines in the separate copy field. To revise the storyboard, try “Hold the final title longer and use softer colors.”
 
-The generation instructions are in the [storyboard prompt](service/prompts/storyboard.md) and [animation prompt](service/prompts/animation.md).
+The automatic workflow uses the [stage prompts and schemas](service/motion-provider.mjs) and [SaaS Animation references](service/prompts/saas-animation/). Existing Clean Typography projects use the legacy [storyboard](service/prompts/storyboard.md) and [animation](service/prompts/animation.md) prompts.
 
 ## Run with OpusTokens
 
-If your Claude Code setup uses `api-router.opustokens.workers.dev`, use Text Motion’s separate OpusTokens mode. From `service/`, enter the gateway token at the hidden prompt. The setup saves it in the ignored `service/.env.opustokens` file with owner-only permissions. Text Motion uses the gateway’s `claude-opus-5-5` route. [Claude Code gateway compatibility guide](https://code.claude.com/docs/en/llm-gateway-protocol)
+If your Claude Code setup uses `api-router.opustokens.workers.dev`, use Text Motion’s separate OpusTokens mode. From `service/`, enter the gateway token at the hidden prompt. The setup saves it in the ignored `service/.env.opustokens` file with owner-only permissions. Text Motion selects its stage routes from the models listed by the gateway. It prefers Haiku 4.5 for style selection in this mode. `check:opustokens` shows the selected routes. [Claude Code gateway compatibility guide](https://code.claude.com/docs/en/llm-gateway-protocol)
 
 ```sh
 npm run setup:opustokens

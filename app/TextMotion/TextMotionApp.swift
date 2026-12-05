@@ -11,6 +11,7 @@ struct TextMotionApp: App {
                 case .create: CreateView(project: project)
                 case .storyboard: StoryboardView(project: project)
                 case .preview: PreviewExportView(project: project)
+                case .scene: ScenePreviewView(project: project)
                 }
             }
             .tint(MotionTheme.accent)
@@ -53,7 +54,10 @@ struct ProjectStatus: View {
         } else if let message = project.message {
             VStack(alignment: .leading, spacing: 8) {
                 Text(message).font(.subheadline).foregroundStyle(.primary)
-                if project.canRetry {
+                if project.offersNVIDIABackup {
+                    Button("Generate with Step 5", action: project.generateWithNVIDIABackup)
+                        .disabled(!project.canCreate)
+                } else if project.canRetry {
                     Button("Retry", action: project.retry)
                 } else if project.screen == .storyboard {
                     Button("Reload Storyboard", action: project.refreshStoryboard)

@@ -22,7 +22,7 @@ final class SceneWorkflow {
     private(set) var storyboardRun: SceneRun?
     private(set) var animationRun: SceneRun?
     private(set) var boardPreview: HTMLArtifact?
-    private(set) var scene: (artifact: HTMLArtifact, file: URL)?
+    private(set) var scene: FullScenePage.PreparedScene?
     private(set) var revision = 0
     private(set) var activeStage: SceneStage?
     private(set) var tokenTotals = SceneTokenTotals()
@@ -32,6 +32,10 @@ final class SceneWorkflow {
     @ObservationIgnored private var task: Task<Void, Never>?
 
     var isBusy: Bool { activeStage != nil }
+
+    var storyboardSoundEvents: [SceneSound.Event] {
+        board?.shots.map { SceneSound.Event(t: $0.start, name: "shot", sound: nil) } ?? []
+    }
 
     func run(for stage: SceneStage) -> SceneRun? {
         stage == .storyboard ? storyboardRun : animationRun

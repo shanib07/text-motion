@@ -7,6 +7,7 @@ struct SceneProviderSettings: View {
     @State private var workspace: String
     @State private var key = ""
     @State private var message: String?
+    @FocusState private var editingWorkspace: Bool
 
     init(project: ProjectModel) {
         self.project = project
@@ -31,13 +32,27 @@ struct SceneProviderSettings: View {
                     Section {
                         if provider == .qwen {
                             TextField("Singapore workspace ID", text: $workspace)
+                                .focused($editingWorkspace)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                         }
                         SecureField(provider.usesNVIDIA ? "NVIDIA API key" : "API key", text: $key)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                        if provider == .qwen {
+                            PasteButton(payloadType: String.self) { values in
+                                if let pastedKey = values.first {
+                                    key = pastedKey
+                                    message = nil
+                                    editingWorkspace = false
+                                }
+                            }
+                            .accessibilityIdentifier("Paste API key")
+                        }
                     } footer: {
+                        if provider == .qwen {
+                            Text("Copy the Workspace ID from Workspaces in the Model Studio Singapore console.")
+                        }
                         if SceneCredentials.key(for: provider) != nil {
                             Text("Leave the key field empty to keep the key saved in Keychain.")
                         } else {

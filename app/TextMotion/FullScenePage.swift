@@ -2,6 +2,11 @@ import Foundation
 import ImageIO
 
 enum FullScenePage {
+    struct PreparedScene {
+        let artifact: HTMLArtifact
+        let file: URL
+    }
+
     private static let importMapPattern = #"(?is)<script\b[^>]*\btype\s*=\s*(?:"importmap"|'importmap'|importmap)[^>]*>.*?</script\s*>"#
     private static let offlinePolicy = """
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
@@ -44,6 +49,10 @@ enum FullScenePage {
             return """
             The user approved the storyboard supplied in approvedStoryboard. Build that storyboard now. Preserve its approved duration, shot order, on-screen copy, compositions, assets, and transition intent. Use its stills as the visual reference and implement scene-specific movement between them. Return only one complete HTML document, from doctype to closing html tag. The iPhone runs it locally. Three.js imports available offline are 'three', 'three/addons/geometries/RoundedBoxGeometry.js', and 'three/addons/environments/RoomEnvironment.js'. Author the CSS, JavaScript, artwork, and 3D code needed for the scene.
 
+            Use width=device-width, initial-scale=1 for the page viewport. Keep the 1080×1920 canvas dimensions in its width and height attributes and size its display responsively. Base drawing coordinates on the canvas dimensions.
+
+            Provide window.EVENTS as an array of {name, t, sound} for a separate sound pass. Use the scene's actual animation timing constants for t in seconds. Choose key motion, landings, morphs, and reveals. Use sound "whoosh" for sweeps and slides, "tick" or "pop" for transitions and UI actions, "hit" for landings, and "reveal" at the final reveal. Keep the page silent and provide cue metadata only.
+
             \(guidance)
 
             \(style)
@@ -62,13 +71,13 @@ enum FullScenePage {
         return raw
     }
 
-    static func prepare(_ response: String, inputs: ProjectInputs, duration: Double) throws -> (artifact: HTMLArtifact, file: URL) {
+    static func prepare(_ response: String, inputs: ProjectInputs, duration: Double) throws -> PreparedScene {
         let artifact = try scenePreview(response, inputs: inputs, duration: duration)
         let folder = FileManager.default.temporaryDirectory.appending(path: artifact.path, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Text Motion.html")
         try Data(artifact.source.utf8).write(to: file, options: [.atomic, .completeFileProtection])
-        return (artifact, file)
+        return PreparedScene(artifact: artifact, file: file)
     }
 
     private static func scenePreview(_ response: String, inputs: ProjectInputs, duration: Double) throws -> HTMLArtifact {
@@ -94,8 +103,6 @@ enum FullScenePage {
         \(offlinePolicy)
         <style>
         body { margin:0 !important; background:#111218 !important; visibility:hidden !important; overflow:hidden !important }
-        #c { position:fixed !important; inset:0 !important; margin:auto !important; width:min(100vw,56.25vh) !important;
-             height:auto !important; visibility:visible !important; z-index:2147483647 !important }
         </style>
         <script>window.TEXT_MOTION = \(parameters);</script>
         \(imports)

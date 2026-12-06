@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum SceneProvider: String, CaseIterable, Identifiable {
-    case nvidiaKimi, nvidiaStep, kimi, qwen, pairedMac
+    case nvidiaKimi, nvidiaStep, kimi, qwen, xkiroQwen, pairedMac
 
     var id: String { rawValue }
     var usesNVIDIA: Bool { self == .nvidiaKimi || self == .nvidiaStep }
@@ -12,6 +12,7 @@ enum SceneProvider: String, CaseIterable, Identifiable {
         case .nvidiaStep: "Step 5 Preview · NVIDIA"
         case .kimi: "Kimi K3"
         case .qwen: "Qwen4 Max"
+        case .xkiroQwen: "Qwen3.8 Max (Free) · Xkiro"
         case .pairedMac: "Paired Mac"
         }
     }
@@ -38,11 +39,11 @@ enum SceneError: LocalizedError {
         case .credentials: "The provider rejected the credentials or model. Check AI Provider settings."
         case .timeout: "The connection timed out while waiting for the provider."
         case .response: "The model did not return a complete HTML document."
-        case .interrupted: "NVIDIA’s response stopped before it finished. Try again."
+        case .interrupted: "The provider’s response stopped before it finished. Try again."
         case .incomplete: "The model ran out of response space. Try a shorter or simpler scene."
         case .declined: "The provider could not generate a scene for this brief."
         case .storyboardResponse: "The response did not contain a complete storyboard with timed shots and stills. Review the answer and try again."
-        case .request(202): "NVIDIA queued this request and did not return a stream."
+        case .request(202): "The provider queued this request and did not return a stream."
         case .request(402): "Check the balance or free quota for this API key."
         case .request(429): "The API is rate limited. Try again shortly."
         case .request(502...504): "The model provider is temporarily unavailable. Try again shortly."
@@ -256,7 +257,12 @@ struct SceneAPI {
         case .qwen:
             guard Self.isWorkspace(workspace) else { throw SceneError.invalidWorkspace }
             url = URL(string: "https://\(workspace).ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions")
-            body = ["model": "qwen4-max", "enable_thinking": true, "thinking_budget": 8192, "max_completion_tokens": 36000]
+            body = ["model": "qwen4-max", "enable_thinking": true, "thinking_budget": 8192, "max_completion_tokens": 36000,
+                    "stream": true, "stream_options": ["include_usage": true]]
+        case .xkiroQwen:
+            url = URL(string: "https://api.xkiro.com/v1/chat/completions")
+            body = ["model": "qwen/qwen3.8-max:free", "max_tokens": 36000,
+                    "stream": true, "stream_options": ["include_usage": true], "reasoning_effort": "on"]
         case .pairedMac:
             throw SceneError.credentials
         }
@@ -291,10 +297,11 @@ struct SceneAPI {
         ]
         var request = URLRequest(url: url, timeoutInterval: 300)
         request.httpMethod = "POST"
+        let streams = body["stream"] as? Bool == true
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(provider.usesNVIDIA ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+        request.setValue(streams ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        return SceneRequest(urlRequest: request, streams: provider.usesNVIDIA)
+        return SceneRequest(urlRequest: request, streams: streams)
     }
 
     func generate(_ scene: SceneRequest, key: String, observe: Observer? = nil) async throws -> String {

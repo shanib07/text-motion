@@ -1,6 +1,4 @@
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 import Observation
 
 @MainActor
@@ -32,8 +30,7 @@ final class ProjectModel {
 
     var brief = ""
     var exactCopy = ""
-    private(set) var attachments: [ProjectAttachment] = []
-    private(set) var importingImages = false
+    let images = ProjectImages()
     var message: String?
     private(set) var screen: Screen = .create
     private(set) var storyboard: HTMLArtifact?
@@ -57,7 +54,7 @@ final class ProjectModel {
     var motionReview: MotionReview? { project?.motionReview }
     var usesLocalMotion: Bool { project?.motionSource == "local" }
     var usesSceneAPI: Bool { sceneProvider != .pairedMac }
-    var canCreate: Bool { !brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy && !importingImages }
+    var canCreate: Bool { !brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy && !images.isImporting }
     var canApprove: Bool { displayedStoryboard != nil && displayedStoryboard == storyboard?.id && !isBusy }
 
     func loadServiceMode() async {
@@ -80,7 +77,7 @@ final class ProjectModel {
 
     func create() {
         guard canCreate, !usesSceneAPI else { return }
-        let inputs = ProjectInputs(brief: brief, exactCopy: exactCopy.isEmpty ? nil : exactCopy, attachments: attachments)
+        let inputs = ProjectInputs(brief: brief, exactCopy: exactCopy.isEmpty ? nil : exactCopy, attachments: images.attachments)
         start(Pending(action: .create(inputs)))
     }
 
@@ -99,53 +96,6 @@ final class ProjectModel {
             UserDefaults.standard.set(workspace, forKey: "TextMotionSceneWorkspace")
         }
         message = nil
-    }
-
-    func removeAttachment(_ id: UUID) {
-        attachments.removeAll { $0.id == id }
-    }
-
-    func importAttachments(_ result: Result<[URL], any Error>) {
-        guard !importingImages else { return }
-        importingImages = true
-        message = nil
-        let remaining = 4 - attachments.count
-        Task {
-            defer { importingImages = false }
-            do {
-                let urls = try result.get()
-                let imported = await Task.detached {
-                    urls.prefix(remaining).compactMap { Self.readAttachment($0) }
-                }.value
-                attachments.append(contentsOf: imported)
-                if urls.count > remaining { message = "You can attach up to four images." }
-                else if imported.count != urls.count { message = "Some images could not be imported. Try a smaller JPG or PNG." }
-            } catch {
-                message = "Could not open the selected images."
-            }
-        }
-    }
-
-    nonisolated private static func readAttachment(_ url: URL) -> ProjectAttachment? {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        for size in [1536, 1024, 768] {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: size
-            ]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            let data = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-            else { return nil }
-            CGImageDestinationAddImage(destination, image, nil)
-            if CGImageDestinationFinalize(destination), data.length <= 2 * 1024 * 1024 {
-                return ProjectAttachment(name: String(url.lastPathComponent.prefix(150)), data: data as Data)
-            }
-        }
-        return nil
     }
 
     func revise(notes: String) {

@@ -1,9 +1,7 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct CreateView: View {
     @Bindable var project: ProjectModel
-    @State private var choosingImages = false
     @State private var showingProvider = false
     @State private var showingStoryboard = false
     @FocusState private var focusedField: String?
@@ -21,7 +19,8 @@ struct CreateView: View {
                       value: $project.brief, height: 144)
                 field("Exact on-screen copy", placeholder: "Optional. Enter the words as they should appear.",
                       value: $project.exactCopy, height: 116)
-                attachments
+                ProjectImagesView(images: project.images, showsGuidance: true) { focusedField = nil }
+                    .disabled(project.isBusy)
                 ProjectStatus(project: project)
             }
             .padding(20)
@@ -52,8 +51,6 @@ struct CreateView: View {
         .navigationDestination(isPresented: $showingStoryboard) {
             PlaygroundView(project: project, mode: .create)
         }
-        .fileImporter(isPresented: $choosingImages, allowedContentTypes: [.image], allowsMultipleSelection: true,
-                      onCompletion: project.importAttachments)
         .navigationTitle("Create")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -64,40 +61,12 @@ struct CreateView: View {
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink("Playground") { PlaygroundView(project: project) }
-                        .disabled(project.isBusy || project.importingImages)
+                        .disabled(project.isBusy || project.images.isImporting)
                 }
             }
             ToolbarItem(placement: .topBarLeading) {
                 Button("AI Provider", systemImage: "gearshape") { showingProvider = true }
                     .disabled(project.isBusy)
-            }
-        }
-    }
-
-    private var attachments: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Reference images").font(.headline)
-            Text("Attach artwork to animate, or a reference for the look. Mention where a logo or screenshot should appear.")
-                .font(.subheadline).foregroundStyle(.secondary)
-            ForEach(project.attachments) { attachment in
-                HStack {
-                    Text(attachment.name).lineLimit(1)
-                    Spacer()
-                    Button(role: .destructive) { project.removeAttachment(attachment.id) } label: {
-                        Image(systemName: "xmark.circle")
-                    }
-                    .accessibilityLabel("Remove \(attachment.name)")
-                    .disabled(project.isBusy)
-                }
-            }
-            if project.importingImages {
-                ProgressView("Importing images…")
-            } else {
-                Button("Attach Images", systemImage: "paperclip") {
-                    focusedField = nil
-                    choosingImages = true
-                }
-                .disabled(project.attachments.count >= 4 || project.isBusy)
             }
         }
     }

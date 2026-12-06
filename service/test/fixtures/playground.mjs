@@ -16,15 +16,17 @@ const revisedBoard = {
   shots: [{ ...initialBoard.shots[0], transition: 'Revised closing hold' }],
 };
 const html = ' ```html\n' + `<!DOCTYPE html><html><head><title>Fixture animation</title>
+<meta name="viewport" content="width=1080,initial-scale=1">
+<style>html,body{width:100%;height:100%;overflow:hidden;background:#000}canvas{display:block;width:1080px;height:1920px}</style>
 <script type="importmap">{"imports":{}}</script></head><body>
-<canvas id="c" width="108" height="192"></canvas>
+<canvas id="c" width="1080" height="1920"></canvas>
 <script>
 window.TOTAL = 5;
 window.ready = Promise.resolve();
 window.renderAt = time => {
   const context = document.querySelector('canvas').getContext('2d');
   context.fillStyle = 'hsl(' + (time * 50) + ' 60% 45%)';
-  context.fillRect(0, 0, 108, 192);
+  context.fillRect(0, 0, 1080, 1920);
 };
 </script></body></html>` + '\n```';
 const issuedBoards = new Map();
@@ -36,8 +38,24 @@ createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks));
-  const streams = ['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview'].includes(body.model);
+  const inputs = JSON.parse(body.messages[1].content[0].text);
+  const streams = ['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview', 'qwen4-max', 'qwen/qwen3.8-max:free'].includes(body.model);
   assert.equal(req.headers.accept, streams ? 'text/event-stream' : 'application/json');
+  if (inputs.brief.includes('Qwen4 test')) {
+    assert.equal(body.model, 'qwen4-max');
+    assert.equal(body.enable_thinking, true);
+    assert.equal(body.thinking_budget, 8192);
+    assert.equal(body.max_completion_tokens, 36000);
+    assert.equal(body.stream, true);
+    assert.equal(body.stream_options.include_usage, true);
+  }
+  if (inputs.brief.includes('Xkiro test')) {
+    assert.equal(body.model, 'qwen/qwen3.8-max:free');
+    assert.equal(body.stream, true);
+    assert.equal(body.stream_options.include_usage, true);
+    assert.equal(body.max_tokens, 36000);
+    assert.equal(body.reasoning_effort, 'on');
+  }
   if (body.model === 'moonshotai/kimi-k3.1-pro') {
     assert.equal(body.stream, true);
     assert.equal(body.stream_options.include_usage, true);
@@ -45,8 +63,6 @@ createServer(async (req, res) => {
     assert.equal(body.seed, 0);
     assert.equal(body.reasoning_effort, 'low');
   }
-  const inputs = JSON.parse(body.messages[1].content[0].text);
-
   if (inputs.brief === 'Playground fixture outage' ||
       (inputs.brief.includes('backup') && body.model === 'moonshotai/kimi-k3.1-pro')) {
     return res.writeHead(503, { 'Content-Type': 'application/json', 'x-request-id': 'playground-outage' })

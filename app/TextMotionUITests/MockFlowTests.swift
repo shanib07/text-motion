@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 @MainActor
 final class MockFlowTests: XCTestCase {
@@ -154,12 +155,65 @@ final class MockFlowTests: XCTestCase {
         try runPhoneScene(provider: "qwen")
     }
 
+    func testPhoneRunsXkiroStreamedScene() throws {
+        try runPhoneScene(provider: "xkiroQwen")
+    }
+
     func testPhoneRunsNVIDIAStreamedScene() throws {
         try runPhoneScene(provider: "nvidiaKimi")
     }
 
     func testPhoneOffersStep5AfterKimiIsUnavailable() throws {
         try runPhoneScene(provider: "nvidiaKimi", expectNVIDIABackup: true)
+    }
+
+    func testPlaygroundImportsImageForStoryboardAndBuild() throws {
+        guard let fileName = ProcessInfo.processInfo.environment["TEXT_MOTION_PLAYGROUND_TEST_IMAGE"] else {
+            throw XCTSkip("Set TEXT_MOTION_PLAYGROUND_TEST_IMAGE to a fixture PNG in the simulator's local Downloads folder.")
+        }
+        let app = try openPlayground(brief: "Use the attached logo in the closing shot.")
+        let panels = app.segmentedControls["Run panel"]
+        let phases = app.segmentedControls["Generation step"]
+        let attach = app.buttons["Attach Images"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 5))
+        attach.tap()
+
+        let browse = app.buttons["Browse"].firstMatch
+        if browse.waitForExistence(timeout: 5) { browse.tap() }
+        let onMyPhone = app.buttons["On My iPhone"].firstMatch
+        if onMyPhone.exists { onMyPhone.tap() }
+        let downloads = app.cells.containing(.staticText, identifier: "Downloads").firstMatch
+        if downloads.exists { downloads.tap() }
+        let fileLabel = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", fileLabel)).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        file.tap()
+        app.buttons["Open"].tap()
+        let remove = app.buttons["Remove \(fileName)"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+
+        app.buttons["Inspect Request"].tap()
+        let request = app.staticTexts["Request source"]
+        XCTAssertTrue(request.label.contains(fileName))
+        XCTAssertTrue(request.label.contains("data:image/png;base64,"))
+
+        panels.buttons["Input"].tap()
+        app.buttons["Create Storyboard"].tap()
+        let approve = app.buttons["Approve & Build"]
+        waitUntil(approve, predicate: "enabled == true", timeout: 15)
+        approve.tap()
+        panels.buttons["Request"].tap()
+        XCTAssertTrue(request.label.contains("approvedStoryboard"))
+        XCTAssertTrue(request.label.contains(fileName))
+        XCTAssertTrue(request.label.contains("data:image/png;base64,"))
+
+        waitUntil(app.staticTexts["[DONE] received"], predicate: "exists == true", timeout: 15)
+        phases.buttons["Storyboard"].tap()
+        panels.buttons["Input"].tap()
+        remove.tap()
+        XCTAssertFalse(remove.exists)
+        app.buttons["Inspect Request"].tap()
+        XCTAssertFalse(request.label.contains(fileName))
     }
 
     func testPlaygroundShowsLiveKimiAnswerAndCopiesRawHTML() throws {
@@ -234,6 +288,14 @@ final class MockFlowTests: XCTestCase {
         waitUntil(playback, predicate: "enabled == true", timeout: 10)
         playback.tap()
         waitUntil(app.staticTexts["Scene time"], predicate: "label != '0.0 / 5.0 s'", timeout: 8)
+        playback.tap()
+        waitUntil(playback, predicate: "label == 'Play Animation' AND enabled == true", timeout: 5)
+        app.buttons["Generate Audio"].tap()
+        XCTAssertTrue(app.buttons["Share WAV"].waitForExistence(timeout: 10), app.debugDescription)
+        playback.tap()
+        waitUntil(playback, predicate: "value == 'Playing with sound'", timeout: 5)
+        playback.tap()
+        waitUntil(playback, predicate: "label == 'Play Animation' AND value != 'Playing with sound'", timeout: 5)
         panels.buttons["HTML"].tap()
         XCTAssertEqual(app.staticTexts["Raw HTML source"].label, html)
         phases.buttons["Storyboard"].tap()
@@ -254,15 +316,57 @@ final class MockFlowTests: XCTestCase {
         preview.tap()
         let source = app.textViews["Pasted HTML source"]
         source.tap()
-        source.typeText("<p>Starting</p><script>setTimeout(()=>document.querySelector('p').textContent='Animation ran',300)</script>")
+        source.typeText("<p>Starting</p><script>window.TOTAL=5;window.EVENTS=[{id:'spin',t:0.2},{name:'logo.reveal',t:4}];setTimeout(()=>document.querySelector('p').textContent='Animation ran',300)</script>")
         app.buttons["Done"].tap()
         app.buttons["Play Pasted HTML"].tap()
         let finished = app.webViews.staticTexts["Animation ran"]
         XCTAssertTrue(finished.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["Replay Preview"].exists)
+        app.buttons["Generate Audio"].tap()
+        XCTAssertTrue(app.buttons["Share WAV"].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Change HTML"].tap()
         XCTAssertFalse(app.webViews.firstMatch.exists)
         XCTAssertTrue((source.value as? String)?.contains("Starting") == true)
+    }
+
+    func testPlaygroundPlaysSoundWithPastedTimeline() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        app.buttons["Playground"].tap()
+        app.segmentedControls["Generation step"].buttons["Animation"].tap()
+        app.segmentedControls["Run panel"].buttons["Preview"].tap()
+        UIPasteboard.general.string = "<!--" + String(repeating: "A", count: 930_000) + "-->" + """
+        <canvas id="c"></canvas><script>
+        window.TOTAL=8;window.FPS=25;
+        window.EVENTS=[{name:'intro',t:0.2,sound:'pop'},{name:'reveal',t:4,sound:'reveal'}];
+        window.ready=true;window.renderAt=t=>document.title=String(t);
+        </script>
+        """
+        app.buttons["Paste"].tap()
+        let size = app.staticTexts["Pasted HTML size"]
+        XCTAssertTrue(size.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.textViews["Pasted HTML source"].exists)
+        app.buttons["Play Pasted HTML"].tap()
+
+        let playback = app.buttons["Scene playback"]
+        waitUntil(playback, predicate: "label == 'Pause Animation' AND enabled == true", timeout: 10)
+        playback.tap()
+        waitUntil(playback, predicate: "label == 'Play Animation' AND enabled == true", timeout: 5)
+        app.buttons["Generate Audio"].tap()
+        XCTAssertTrue(app.buttons["Share WAV"].waitForExistence(timeout: 10), app.debugDescription)
+        playback.tap()
+        waitUntil(playback, predicate: "value == 'Playing with sound'", timeout: 5)
+
+        app.sliders["Animation position"].adjust(toNormalizedSliderPosition: 0.5)
+        waitUntil(playback, predicate: "label == 'Play Animation' AND enabled == true AND value != 'Playing with sound'", timeout: 5)
+        let time = app.staticTexts["Scene time"].label
+        let seconds = Double(time.split(separator: " ").first ?? "") ?? 0
+        XCTAssertTrue((3...5.5).contains(seconds), time)
+        playback.tap()
+        waitUntil(playback, predicate: "value == 'Playing with sound'", timeout: 5)
+        waitUntil(playback, predicate: "label == 'Play Animation' AND value != 'Playing with sound'", timeout: 8)
     }
 
     func testPlaygroundRetainsKimiErrorsAndPartialAnswer() throws {
@@ -322,14 +426,18 @@ final class MockFlowTests: XCTestCase {
         }
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-TextMotionSceneProvider", model]
-        app.launchEnvironment["TEXT_MOTION_SCENE_TEST_PORT"] = port
-        if model != "kimi" {
-            app.launchEnvironment["TEXT_MOTION_SCENE_FIXTURE_KEY"] = "1"
+        let modelToSelect: String? = switch model {
+        case "qwen": "Qwen4 Max"
+        case "xkiroQwen": "Qwen3.8 Max (Free) · Xkiro"
+        default: nil
         }
-        if model == "qwen" {
-            app.launchArguments += ["-TextMotionSceneWorkspace", "ws-text-motion"]
+        let initialModel = modelToSelect == nil ? model : "nvidiaKimi"
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-TextMotionSceneProvider", initialModel]
+        app.launchEnvironment["TEXT_MOTION_SCENE_TEST_PORT"] = port
+        let savesKeyInSettings = model == "kimi" || modelToSelect != nil
+        if !savesKeyInSettings {
+            app.launchEnvironment["TEXT_MOTION_SCENE_FIXTURE_KEY"] = "1"
         }
         app.launch()
 
@@ -337,22 +445,60 @@ final class MockFlowTests: XCTestCase {
         XCTAssertTrue(brief.waitForExistence(timeout: 10))
         brief.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).tap()
         waitUntil(app.buttons["Done"], predicate: "exists == true", timeout: 5)
-        brief.typeText(expectNVIDIABackup ? "A five-second product scene showing five finishes, backup test."
-                       : "A five-second product scene showing five finishes.")
+        var briefText = expectNVIDIABackup ? "A five-second product scene showing five finishes, backup test."
+            : "A five-second product scene showing five finishes."
+        if model == "qwen" { briefText += " Qwen4 test." }
+        if model == "xkiroQwen" { briefText += " Xkiro test." }
+        brief.typeText(briefText)
         app.buttons["Done"].tap()
 
-        if model == "kimi" {
+        if savesKeyInSettings {
             let provider = app.buttons["AI Provider"]
             XCTAssertTrue(provider.waitForExistence(timeout: 10))
             provider.tap()
+            if let modelToSelect {
+                let modelRow = app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label BEGINSWITH %@", modelToSelect)).firstMatch
+                XCTAssertTrue(modelRow.waitForExistence(timeout: 5), app.debugDescription)
+                modelRow.tap()
+            }
+            let workspace = app.textFields["Singapore workspace ID"]
+            if model == "qwen" {
+                XCTAssertTrue(workspace.waitForExistence(timeout: 5))
+                workspace.tap()
+                if let value = workspace.value as? String, value != "Singapore workspace ID", !value.isEmpty {
+                    workspace.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+                }
+                workspace.typeText("ws-text-motion")
+                XCTAssertEqual(workspace.value as? String, "ws-text-motion")
+            } else {
+                XCTAssertFalse(workspace.exists)
+            }
             let key = app.secureTextFields["API key"]
             XCTAssertTrue(key.waitForExistence(timeout: 10))
-            key.tap()
-            key.typeText("sk-text-motion-ui-fixture")
-            app.buttons["Save"].tap()
+            if model == "qwen" {
+                UIPasteboard.general.string = "sk-text-motion-ui-fixture"
+                let paste = app.buttons["Paste API key"]
+                XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
+                paste.tap()
+                waitUntil(app.keyboards.firstMatch, predicate: "exists == false", timeout: 10)
+            } else {
+                key.tap()
+                key.typeText("sk-text-motion-ui-fixture")
+            }
+            let save = app.navigationBars["AI Provider"].buttons["Save"]
+            save.tap()
+            if model == "qwen", !save.waitForNonExistence(timeout: 3) { save.tap() }
             waitUntil(app.navigationBars["AI Provider"], predicate: "exists == false", timeout: 10)
+            let dismissPasswordSave = app.buttons["Not Now"]
+            if model == "qwen", dismissPasswordSave.waitForExistence(timeout: 3) {
+                dismissPasswordSave.tap()
+                waitUntil(dismissPasswordSave, predicate: "exists == false", timeout: 5)
+            }
         }
-        app.buttons["Create Storyboard"].tap()
+        let create = app.buttons["Create Storyboard"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
         let playback = app.buttons["Scene playback"]
         if expectNVIDIABackup {
@@ -379,6 +525,18 @@ final class MockFlowTests: XCTestCase {
         waitUntil(time, predicate: "label != '\(initialTime)'", timeout: 5)
         XCTAssertTrue(app.buttons["Share HTML"].exists)
         XCTAssertTrue(app.staticTexts["Request token usage"].label.contains("4,000 total"))
+        if modelToSelect != nil {
+            let image = try XCTUnwrap(app.webViews.firstMatch.screenshot().image.cgImage)
+            let center = try XCTUnwrap(image.cropping(to: CGRect(x: image.width / 2, y: image.height / 2, width: 1, height: 1)))
+            var rgba = [UInt8](repeating: 0, count: 4)
+            try rgba.withUnsafeMutableBytes { pixels in
+                let context = try XCTUnwrap(CGContext(data: pixels.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+                context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            XCTAssertGreaterThan(rgba.prefix(3).max() ?? 0, 40, "Expected a drawn frame at the center of the preview.")
+        }
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "On-device HTML preview"
         screenshot.lifetime = .keepAlways

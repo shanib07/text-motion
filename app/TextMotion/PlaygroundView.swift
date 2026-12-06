@@ -13,28 +13,27 @@ struct PlaygroundView: View {
     @State private var provider: SceneProvider
     @State private var brief: String
     @State private var exactCopy: String
+    @State private var images: ProjectImages
     @State private var stage = SceneStage.storyboard
     @State private var tab: Tab
     @State private var displayedBoardID: String?
     @State private var boardFailed = false
     @State private var reloadBoard = 0
     @State private var showingNotes = false
-    @State private var pastedHTML = ""
-    @State private var pastedArtifact: HTMLArtifact?
-    @State private var previewError: String?
+    @State private var pasted = PastedHTMLPreview()
+    @State private var audio = SceneAudioExport()
     @FocusState private var editing: Bool
     private let mode: Mode
     private let workspace: String
-    private let attachments: [ProjectAttachment]
 
     init(project: ProjectModel, mode: Mode = .playground) {
         _provider = State(initialValue: project.usesSceneAPI ? project.sceneProvider : .nvidiaKimi)
         _brief = State(initialValue: project.brief)
         _exactCopy = State(initialValue: project.exactCopy)
+        _images = State(initialValue: ProjectImages(attachments: project.images.attachments))
         _tab = State(initialValue: mode == .create ? .answer : .input)
         self.mode = mode
         workspace = project.sceneWorkspace
-        attachments = project.attachments
     }
 
     private var tabs: [Tab] {
@@ -98,9 +97,12 @@ struct PlaygroundView: View {
         .navigationTitle(mode == .create ? stage.rawValue : "Playground")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if editing {
+            if editing || pasted.isEditing {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { editing = false }
+                    Button("Done") {
+                        editing = false
+                        pasted.isEditing = false
+                    }
                 }
             } else if workflow.isBusy {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -116,7 +118,7 @@ struct PlaygroundView: View {
         }
         .onChange(of: workflow.scene?.artifact.id) { _, id in
             if id != nil {
-                pastedArtifact = nil
+                pasted.closePreview()
                 if mode == .create && stage == .animation && tab == .answer { tab = .preview }
             }
         }
@@ -171,6 +173,7 @@ struct PlaygroundView: View {
 
     private func select(_ step: SceneStage) {
         editing = false
+        pasted.isEditing = false
         stage = step
         if !tabs.contains(tab) { tab = step == .storyboard ? .board : .preview }
     }
@@ -184,15 +187,13 @@ struct PlaygroundView: View {
             editor("Playground brief", value: $brief, height: 128)
             Text("Exact on-screen copy").font(.headline)
             editor("Playground exact copy", value: $exactCopy, height: 80)
-            if !attachments.isEmpty {
-                Text("Reference images from Create").font(.headline)
-                ForEach(attachments) { Text(verbatim: $0.name).font(.footnote) }
-            }
+            ProjectImagesView(images: images) { editing = false }
             Button("Inspect Request") { startStoryboard(send: false) }
                 .buttonStyle(MotionButtonStyle(primary: false))
+                .disabled(images.isImporting)
             Button("Create Storyboard") { startStoryboard(send: true) }
                 .buttonStyle(MotionButtonStyle())
-                .disabled(brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(images.isImporting || brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .disabled(workflow.isBusy)
     }
@@ -322,7 +323,7 @@ struct PlaygroundView: View {
         case .html:
             if workflow.scene != nil {
                 Button("Preview HTML", systemImage: "play.rectangle") {
-                    pastedArtifact = nil
+                    pasted.closePreview()
                     tab = .preview
                 }
                 .buttonStyle(MotionButtonStyle(primary: false))
@@ -333,35 +334,9 @@ struct PlaygroundView: View {
     }
 
     @ViewBuilder private var previewPanel: some View {
-        if let pastedArtifact {
-            VStack(spacing: 12) {
-                HStack {
-                    Text("Pasted HTML").font(.headline)
-                    Spacer()
-                    Button("Change HTML") { self.pastedArtifact = nil }
-                }
-                PastedHTMLPlayer(artifact: pastedArtifact)
-            }
-            .id(pastedArtifact.id)
-        } else if let scene = workflow.scene {
-            VStack(spacing: 12) {
-                ScenePlayerView(artifact: scene.artifact)
-                ShareLink(item: scene.file) { Label("Share HTML", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(MotionButtonStyle())
-                if mode == .playground {
-                    DisclosureGroup("Preview pasted HTML") { pasteInputs }
-                }
-            }
-            .id(scene.artifact.id)
-        } else if mode == .playground {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Approve the storyboard to preview the generated animation.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    pasteInputs
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
+        if mode == .playground || workflow.scene != nil {
+            PlaygroundPreview(scene: workflow.scene, audio: mode == .playground ? audio : nil,
+                              fallbackSoundEvents: workflow.storyboardSoundEvents, pasted: pasted)
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 runStatus
@@ -372,33 +347,12 @@ struct PlaygroundView: View {
         }
     }
 
-    private var pasteInputs: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Pasted HTML").font(.headline)
-                Spacer()
-                PasteButton(payloadType: String.self) { values in
-                    if let html = values.first { pastedHTML = html }
-                }
-            }
-            editor("Pasted HTML source", value: $pastedHTML, height: 180)
-            Button("Play Pasted HTML") {
-                editing = false
-                previewError = nil
-                do { pastedArtifact = try FullScenePage.pastedPreview(pastedHTML) }
-                catch { previewError = error.localizedDescription }
-            }
-            .buttonStyle(MotionButtonStyle())
-            .disabled(pastedHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if let previewError { Text(previewError).font(.footnote).foregroundStyle(.orange) }
-        }
-    }
-
     private func startStoryboard(send: Bool) {
+        guard !images.isImporting else { return }
         editing = false
         stage = .storyboard
         tab = send ? .answer : .request
-        let inputs = ProjectInputs(brief: brief, exactCopy: exactCopy.isEmpty ? nil : exactCopy, attachments: attachments)
+        let inputs = ProjectInputs(brief: brief, exactCopy: exactCopy.isEmpty ? nil : exactCopy, attachments: images.attachments)
         workflow.storyboard(inputs: inputs, provider: provider, workspace: workspace, send: send)
     }
 
@@ -412,29 +366,6 @@ struct PlaygroundView: View {
         workflow.approve(displayedID: displayedBoardID, useBackup: useBackup)
         stage = .animation
         tab = .answer
-    }
-}
-
-private struct PastedHTMLPlayer: View {
-    let artifact: HTMLArtifact
-    @State private var state: ArtifactWebView.State?
-    @State private var reload = 0
-
-    var body: some View {
-        ZStack {
-            ArtifactWebView(artifact: artifact) { state = $0 }
-                .id(reload)
-            if state == nil { ProgressView("Loading HTML…") }
-            if state == .failed { Text("The HTML preview could not load.") }
-        }
-        .frame(maxHeight: .infinity)
-        .background(MotionTheme.panel)
-        .clipShape(.rect(cornerRadius: 14))
-        Button("Replay Preview", systemImage: "arrow.counterclockwise") {
-            state = nil
-            reload += 1
-        }
-        .buttonStyle(MotionButtonStyle(primary: false))
     }
 }
 

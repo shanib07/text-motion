@@ -99,8 +99,8 @@ struct JobProgress: Decodable {
     }
 }
 
-struct HTMLArtifact: Identifiable {
-    enum Kind { case storyboard, animation, scene, document }
+struct HTMLArtifact: Identifiable, Sendable {
+    enum Kind: Sendable { case storyboard, animation, scene, document }
 
     let kind: Kind
     let path: String

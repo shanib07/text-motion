@@ -1,6 +1,6 @@
 # Text Motion
 
-Text Motion makes short vertical motion graphics from a written brief, with optional reference images and exact on-screen copy. Choose Kimi K3.1 Pro via NVIDIA, Kimi K3, or Qwen4 Max in **AI Provider**, then tap **Create Storyboard**. After approval, the iPhone asks the model to write an HTML scene and plays it locally. The **Paired Mac** option supports the existing MP4 export and storyboard workflows.
+Text Motion makes short vertical motion graphics from a written brief, with optional reference images and exact on-screen copy. Choose Kimi K3.1 Pro via NVIDIA, Kimi K3, Qwen4 Max, or Qwen3.8 Max (Free) via Xkiro in **AI Provider**, then tap **Create Storyboard**. After approval, the iPhone asks the model to write an HTML scene and plays it locally. The **Paired Mac** option supports the existing MP4 export and storyboard workflows.
 
 ## Current phase
 
@@ -19,14 +19,14 @@ Generated projects live under `service/data/`. `saas-animation v2.skill` is the 
 ## Run directly on iPhone
 
 1. Run `npm ci --ignore-scripts` from `service/` before building in Xcode. The iPhone app bundles the skill prompts and the pinned Three.js package from this folder.
-2. Build and run Text Motion on the iPhone. Open **AI Provider**, choose your model, and enter its API key. **Kimi K3.1 Pro · NVIDIA** uses a key from NVIDIA Build. **Kimi K3** uses a Moonshot Platform key. **Qwen4 Max** uses an Alibaba Model Studio key and your Singapore workspace ID. The app keeps the key in the iPhone Keychain.
+2. Build and run Text Motion on the iPhone. Open **AI Provider**, choose your model, and enter its API key. **Kimi K3.1 Pro · NVIDIA** uses a key from NVIDIA Build. **Kimi K3** uses a Moonshot Platform key. **Qwen4 Max** uses an Alibaba Model Studio key and your Singapore workspace ID. **Qwen3.8 Max (Free) · Xkiro** needs only an Xkiro API key and uses the free model within Xkiro’s daily allowance. The app keeps the key in the iPhone Keychain. [Xkiro model and pricing](https://xkiro.com/models/qwen/qwen3.8-max:free)
 3. Enter a brief and tap **Create Storyboard**. Review the numbered stills in **Board**. Tap **Request Changes** to revise the storyboard or **Approve & Build** to send the approved version to the provider for HTML generation. Use **Share HTML** to save the animation with its assets and playback code. The Mac service is only needed when **Paired Mac** is selected.
 
 If NVIDIA’s Kimi endpoint is unavailable, return to **Board** and choose the Step 5 backup for the failed step. Both NVIDIA models use the same key already saved in Keychain.
 
 Open **Playground** from Create to test a model request. Edit the brief in **Input**, then tap **Inspect Request** to see the storyboard payload before sending. Playground uses the same approval flow as Create. Switch between **Storyboard** and **Animation** to inspect each step’s **Request**, **Answer**, **Reasoning**, and **Raw** provider events. The token panel shows the provider’s usage for the selected request and adds reported totals across both steps, including revisions and retries. Tap **Cancel Request** to stop an active run.
 
-The brief and approved storyboard set the duration, with a 10-second default and a 1–20 second range. The output token cap is 16,384 per request for NVIDIA Kimi and Step 5, or 36,000 for direct Kimi K3 and Qwen4 Max. The token panel displays actual provider-reported input, output, and total usage. It shows reasoning and cached input when the provider includes those details.
+The brief and approved storyboard set the duration, with a 10-second default and a 1–20 second range. The output token cap is 16,384 per request for NVIDIA Kimi and Step 5, or 36,000 for direct Kimi K3, Qwen4 Max, and Qwen3.8 Max (Free). The token panel displays actual provider-reported input, output, and total usage. It shows reasoning and cached input when the provider includes those details.
 
 Use **Animation → HTML → Copy HTML** to copy the model’s source, or tap **Preview HTML** to open the scene player. In **Animation → Preview**, paste self-contained HTML and tap **Play Pasted HTML** to view it locally without sending a model request.
 

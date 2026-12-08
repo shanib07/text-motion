@@ -72,7 +72,14 @@ final class SceneWorkflow {
     func approve(displayedID: String, useBackup: Bool = false) {
         guard !isBusy, scene == nil, boardPreview?.id == displayedID, let board, let context else { return }
         guard !useBackup || animationRun?.offersBackup == true else { return }
-        perform(.animation, generation: .animation(approved: board), context: useBackup ? context.nvidiaBackup : context)
+        let repair = animationRun?.buildRepair
+        perform(.animation, generation: .animation(approved: board, repair: repair),
+                context: useBackup ? context.nvidiaBackup : context)
+    }
+
+    func retryBuild() {
+        guard animationRun?.buildRepair != nil, let id = boardPreview?.id else { return }
+        approve(displayedID: id)
     }
 
     func cancel() { task?.cancel() }
@@ -142,14 +149,18 @@ final class SceneWorkflow {
             current.answer = redacted(source, key: key)
             switch generation {
             case .storyboard, .revision:
-                let received = try SceneStoryboard.decode(current.answer)
+                let received = try SceneStoryboard.decode(current.answer, attachments: context.inputs.attachments)
                 boardPreview = received.preview(attachments: context.inputs.attachments)
                 board = received
                 revision += 1
                 current.state = "Ready for approval"
-            case .animation(let approved):
+            case .animation(let approved, _):
                 current.html = try FullScenePage.extractHTML(current.answer)
-                scene = try FullScenePage.prepare(current.html, inputs: context.inputs, duration: approved.duration)
+                if approved.requiresComplexMesh {
+                    current.state = "Building 3D model"
+                    set(current, for: stage)
+                }
+                scene = try await FullScenePage.prepare(current.html, inputs: context.inputs, storyboard: approved)
                 current.state = "HTML received"
             }
         } catch {
@@ -159,6 +170,10 @@ final class SceneWorkflow {
                     SceneError.storyboardResponse
                 } else { error }
                 current.error = redacted(failure.localizedDescription, key: key)
+                if error is FormaModeler.Failure, !current.html.isEmpty {
+                    current.state = "3D build failed"
+                    current.formaBuildFailed = true
+                }
                 current.offersBackup = context.provider == .nvidiaKimi && (error as? SceneError)?.offersNVIDIABackup == true
             }
             if stage == .animation, current.html.isEmpty {
@@ -208,6 +223,11 @@ struct SceneRun {
     var wire = ""
     var html = ""
     var error: String?
+    var formaBuildFailed = false
+    var buildRepair: SceneBuildRepair? {
+        guard formaBuildFailed, let error, !html.isEmpty else { return nil }
+        return SceneBuildRepair(previousHTML: html, diagnostic: error)
+    }
     var offersBackup = false
     private var wireLimited = false
 

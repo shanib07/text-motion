@@ -27,6 +27,7 @@ struct ProjectAttachment: Identifiable, Encodable, Sendable {
     let id = UUID()
     let name: String
     let data: Data
+    let hasTransparency: Bool
 
     private enum CodingKeys: String, CodingKey { case name, data }
 }

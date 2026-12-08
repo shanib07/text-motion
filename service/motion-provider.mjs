@@ -10,7 +10,7 @@ const engineReference = {
 const engineNotes = {
   kinetic: 'Use Canvas text, shape, path and image layers. Stage words and graphics as separate planes. Reuse a non-text object ID across shots so the shape can carry the eye into the next composition.',
   product: 'Use panel layers for screenshot textures or an openly illustrative product card. Use perspective from layer z and tilt and direct one continuous camera. Keep the main feature centered and legible.',
-  illustration: 'Use flat shapes, paths and image layers for artwork and props. Use puppet only on a transparent cutout. Put the hand or other active tip first in points; leave the last two pins planted near the feet or base. Use offsets for gestures and secondary follow-through.',
+  illustration: 'Use flat shapes, paths and image layers for artwork and props. Choose a puppet layer only when a transparent character cutout needs a local bend or an articulated gesture. Put the hand or other active tip first in points; leave the last two pins planted near the feet or base. Use offsets for gestures and secondary follow-through.',
 };
 
 async function reference(name) {

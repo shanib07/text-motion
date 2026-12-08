@@ -38,11 +38,9 @@ S3.project([x,y,z], opts) -> [px,py]   // world → screen, for screen-space ext
 - **Audio pulses**: expanding soft rings (a radial-gradient panel) behind the phone, starting the instant it appears.
 
 ## Real 3D models (GLB / glTF / FBX / OBJ)
-gl3d.js only does flat panels. For true models (a character, a product, a building from Blender or a licensed kit),
-build the page with **three.js** instead (pin an exact version from a CDN, e.g. `three@0.160.0` and its `GLTFLoader`),
-keep the same page contract, and render with `--gpu`.
-- Use models the user owns or is licensed to use. Ask for GLB/glTF with textures (best), or FBX/OBJ. Play built-in animations with `AnimationMixer`, driving
-  `mixer.setTime(t)` from `renderAt(t)` so frames are deterministic.
+For true 3D meshes, use the host's pinned **Three.js** build and available local loaders. Keep the same page contract.
+- Prefer a supplied, licensed GLB with textures that the host can load. Play embedded animations with `AnimationMixer`, driving `mixer.setTime(t)` from `renderAt(t)` so frames are deterministic.
+- Build simple shapes directly in Three.js. For complex rigid meshes, see [Forma](forma.md) when the host provides a modeling runtime.
 - Light it simply (an environment map + one key light), keep the same camera rules (one continuous move, never
   reversing), and layer flat UI (Figma exports as 4× PNG or SVG) as screen-space overlays or textured planes.
 - Can't sculpt a detailed character from scratch to a studio standard: get the model files. Flat renders of 3D can

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { formaScene } from './forma-scene.mjs';
 
 const port = Number(process.env.TEXT_MOTION_PLAYGROUND_TEST_PORT ?? 18893);
 const initialBoard = {
@@ -71,20 +72,37 @@ createServer(async (req, res) => {
 
   const key = body.model + ':' + inputs.brief;
   const build = inputs.approvedStoryboard !== undefined;
+  const usesForma = inputs.brief.includes('Forma flange test');
+  const storyboard = usesForma
+    ? { ...initialBoard, shots: [{ ...initialBoard.shots[0], requiresComplexMesh: true }] }
+    : initialBoard;
   let answer;
   if (build) {
     assert.match(body.messages[0].content, /user approved the storyboard/);
     assert.deepEqual(inputs.approvedStoryboard, issuedBoards.get(key));
     assert.equal(inputs.revisionNotes, undefined);
+    assert.equal(body.messages[0].content.includes('# Procedural 3D geometry with Forma'), usesForma);
     answer = html;
+    if (usesForma && inputs.previousHtml) {
+      assert.match(inputs.previousHtml, /<title>Fixture animation<\/title>/);
+      assert.match(inputs.diagnostics, /missing the Forma program block/);
+      assert.match(body.messages[0].content, /Fix the reported Forma problem/);
+      answer = formaScene({ duration: 5 }).replace(
+        '<script id="text-motion-forma" type="text/plain">',
+        "<SCRIPT TYPE='text/plain' ID=text-motion-forma>",
+      );
+      console.log('Verified the Forma retry contains the previous HTML and exact build error.');
+    }
     console.log('Verified build uses the reviewed storyboard and original brief.');
   } else {
     assert.match(body.messages[0].content, /Decide the ending/);
     if (inputs.previousStoryboard) {
-      assert.deepEqual(inputs.previousStoryboard, initialBoard);
+      assert.deepEqual(inputs.previousStoryboard, storyboard);
       assert.match(inputs.revisionNotes, /hold/i);
     }
-    const board = inputs.previousStoryboard ? revisedBoard : initialBoard;
+    const board = inputs.previousStoryboard
+      ? { ...storyboard, shots: [{ ...storyboard.shots[0], transition: revisedBoard.shots[0].transition }] }
+      : storyboard;
     issuedBoards.set(key, board);
     answer = JSON.stringify(board);
   }

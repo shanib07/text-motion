@@ -18,9 +18,11 @@ Generated projects live under `service/data/`. `saas-animation v2.skill` is the 
 
 ## Run directly on iPhone
 
-1. Run `npm ci --ignore-scripts` from `service/` before building in Xcode. The iPhone app bundles the skill prompts and the pinned Three.js package from this folder.
+1. Run `npm ci --ignore-scripts` from `service/` before building in Xcode. The iPhone app bundles the skill prompts, Three.js, and the pinned MIT-licensed Forma 0.4.1 WebAssembly build from this folder.
 2. Build and run Text Motion on the iPhone. Open **AI Provider**, choose your model, and enter its API key. **Kimi K3.1 Pro · NVIDIA** uses a key from NVIDIA Build. **Kimi K3** uses a Moonshot Platform key. **Qwen4 Max** uses an Alibaba Model Studio key and your Singapore workspace ID. **Qwen3.8 Max (Free) · Xkiro** needs only an Xkiro API key and uses the free model within Xkiro’s daily allowance. The app keeps the key in the iPhone Keychain. [Xkiro model and pricing](https://xkiro.com/models/qwen/qwen3.8-max:free)
 3. Enter a brief and tap **Create Storyboard**. Review the numbered stills in **Board**. Tap **Request Changes** to revise the storyboard or **Approve & Build** to send the approved version to the provider for HTML generation. Use **Share HTML** to save the animation with its assets and playback code. The Mac service is only needed when **Paired Mac** is selected.
+
+For a character gesture such as a wave, attach a transparent PNG cutout and describe what should move in the brief. Text Motion can use a 2D puppet rig in the approved shots that need the character to bend.
 
 If NVIDIA’s Kimi endpoint is unavailable, return to **Board** and choose the Step 5 backup for the failed step. Both NVIDIA models use the same key already saved in Keychain.
 
@@ -80,6 +82,8 @@ npm run start:qwen
 Stop any other Text Motion service on port 8787 before starting Qwen mode. Build or reopen the iPhone app, enter a brief, and tap **Generate Video**. For a physical iPhone, run `npm run iphone` in a second Terminal as described above.
 
 The service sends the brief and reference images to Qwen4 Max with the bundled SaaS Animation guidance and thinking enabled. Qwen writes the complete HTML, CSS, and JavaScript. The Mac runs the page with local Three.js and checks its frame output. A fixable rendering error can trigger one additional Qwen request. The service keeps the validated source and renders the silent 1080 × 1920 MP4 in the background. **Share MP4** saves or sends the finished file. Retrying an interrupted export uses the saved scene.
+
+Scenes that need a custom rigid mesh can use Forma-Pipe to describe it. With a direct provider, this is enabled by the approved storyboard. In Qwen's **Generate Video** flow, the brief controls whether the model receives Forma guidance. When the scene includes a Forma program, the iPhone or Mac evaluates it locally and embeds the exported GLB in the scene HTML. Three.js loads the mesh from the embedded bytes, and replay and video export reuse it.
 
 ## Run with Claude
 

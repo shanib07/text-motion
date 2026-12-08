@@ -242,7 +242,7 @@ struct PlaygroundView: View {
                     HStack(spacing: 8) {
                         Button("Request Changes") { showingNotes = true }
                             .buttonStyle(MotionButtonStyle(primary: false))
-                        Button("Approve & Build") { approve() }
+                        Button(workflow.animationRun?.buildRepair == nil ? "Approve & Build" : "Retry Build") { approve() }
                             .buttonStyle(MotionButtonStyle())
                     }
                     .disabled(!canReview)
@@ -296,6 +296,13 @@ struct PlaygroundView: View {
                 if let error = run.error {
                     Text(error).foregroundStyle(.orange).textSelection(.enabled)
                         .accessibilityIdentifier("Playground error")
+                }
+                if stage == .animation, run.buildRepair != nil {
+                    Button("Retry Build") {
+                        workflow.retryBuild()
+                        tab = .answer
+                    }
+                    .disabled(workflow.isBusy)
                 }
             }
             .font(.footnote)

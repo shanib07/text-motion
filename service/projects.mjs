@@ -12,6 +12,7 @@ import { motionHtml, motionStoryboardHtml, motionStyles, readMotionAssets, resol
 import { composeOutline } from './motion-outline.mjs';
 import { sampleMotion } from './motion-sample.mjs';
 import { fullSceneHtml } from './full-scene.mjs';
+import { embedFormaModel, extractFormaProgram } from './forma-scene.mjs';
 
 const renderer = fileURLToPath(new URL('./render.mjs', import.meta.url));
 const busyStates = new Set(['storyboarding', 'revising', 'building', 'exporting']);
@@ -21,7 +22,7 @@ const repairableSceneErrors = new Set([
 ]);
 const repairableFullSceneErrors = new Set([
   'invalid_scene_html', 'invalid_render_contract', 'invalid_frames', 'animation_error',
-  'browser_restriction', 'frame_capture_failed',
+  'browser_restriction', 'frame_capture_failed', 'invalid_forma',
 ]);
 const notFound = () => new ServiceError(404, 'not_found', 'The requested project or artifact is unavailable.');
 const conflict = (code, message) => new ServiceError(409, code, message);
@@ -403,10 +404,16 @@ export class Projects {
     const planPath = join(directory, 'shot-plan.json');
     atomicJson(planPath, { version: 3 });
     let source, html, clip;
+    let cachedProgram, modelGLB;
     const generateAndValidate = async diagnostics => {
       this.#phase(id, job, diagnostics ? 'repairing_scene' : 'writing_scene');
       source = await this.#qwen({ ...inputs, assets, previousHtml: diagnostics ? source : undefined, diagnostics });
-      html = fullSceneHtml(source, assets, inputs.exactCopy);
+      const candidate = extractFormaProgram(source, inputs.brief);
+      if (candidate.program && candidate.program !== cachedProgram) {
+        modelGLB = await embedFormaModel(candidate.program);
+        cachedProgram = candidate.program;
+      }
+      html = fullSceneHtml(candidate.html, assets, inputs.exactCopy, candidate.program ? modelGLB : undefined);
       writeFileSync(htmlPath, html, { mode: 0o600 });
       this.#phase(id, job, 'validating_animation');
       return await this.#work('validate', directory);

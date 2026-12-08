@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { ServiceError } from './contract.mjs';
+import { requestsForma } from './forma-scene.mjs';
 
 const model = 'qwen4-max';
 const guidance = [
   'full-scene.md', 'saas-animation/SKILL.md', 'saas-animation/style-rules.md', 'saas-animation/pitfalls.md',
 ];
-const directGeneration = 'Act as a motion designer and creative coder. The user has selected Generate Video. Plan the storyboard internally and proceed directly to building it in this response. The host runs, checks and exports the page. Return the complete HTML document, from the doctype to the closing html tag. Do not return a storyboard table, explanations, setup instructions, export controls or placeholder code.';
-const renderContract = 'Follow the app workflow above for the output and runtime. Apply the original skill below for art direction. The Generate Video action already authorizes internal planning and build.';
+const directGeneration = 'Act as a motion designer and creative coder. The user has selected Generate Video. Plan the storyboard internally and proceed directly to building it in this response. The host runs, checks and exports the page. Return the complete HTML document, from the doctype to the closing html tag. Do not return a storyboard table, explanations, setup instructions, export controls or placeholder code. Implement any needed character articulation inside the returned HTML. The host supplies the documented inputs and Three.js; external helper scripts and reference files are unavailable at runtime.';
+const renderContract = 'Follow the app workflow above for the output and runtime. Apply the art direction references where they fit the requested motion graphic. Use the brief and supplied assets to choose the subject and style. The Generate Video action already authorizes internal planning and build.';
 
 export function qwenProvider({ apiKey, workspace, send = fetch } = {}) {
   if (!apiKey?.trim() || !/^[a-z0-9-]+$/.test(workspace ?? '')) {
@@ -14,10 +15,16 @@ export function qwenProvider({ apiKey, workspace, send = fetch } = {}) {
   }
   const endpoint = `https://${workspace}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions`;
   let instructions;
+  let formaGuide;
 
   return async function generateScene({ brief, exactCopy, assets, previousHtml, diagnostics }) {
     instructions ??= directGeneration + '\n\n' + (await Promise.all(guidance.map(name =>
       readFile(new URL(`./prompts/${name}`, import.meta.url), 'utf8')))).join(`\n\n${renderContract}\n\n`);
+    let systemPrompt = instructions;
+    if (requestsForma(brief)) {
+      formaGuide ??= await readFile(new URL('./prompts/saas-animation/forma.md', import.meta.url), 'utf8');
+      systemPrompt += '\n\n' + formaGuide;
+    }
     const input = {
       brief, exactCopy, assets: assets.map(({ index, name, width, height }) => ({ index, name, width, height })),
       previousHtml, diagnostics,
@@ -34,7 +41,7 @@ export function qwenProvider({ apiKey, workspace, send = fetch } = {}) {
         signal: AbortSignal.timeout(240000),
         body: JSON.stringify({
           model, enable_thinking: true, thinking_budget: 8192, max_completion_tokens: 36000,
-          messages: [{ role: 'system', content: instructions }, { role: 'user', content }],
+          messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content }],
         }),
       });
     } catch (error) {

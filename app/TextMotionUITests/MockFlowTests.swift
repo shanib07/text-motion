@@ -163,6 +163,10 @@ final class MockFlowTests: XCTestCase {
         try runPhoneScene(provider: "nvidiaKimi")
     }
 
+    func testPhoneRetriesMissingFormaProgramAndPreviewsEmbeddedModel() throws {
+        try runPhoneScene(provider: "nvidiaKimi", usesForma: true)
+    }
+
     func testPhoneOffersStep5AfterKimiIsUnavailable() throws {
         try runPhoneScene(provider: "nvidiaKimi", expectNVIDIABackup: true)
     }
@@ -420,7 +424,7 @@ final class MockFlowTests: XCTestCase {
         return app
     }
 
-    private func runPhoneScene(provider model: String, expectNVIDIABackup: Bool = false) throws {
+    private func runPhoneScene(provider model: String, expectNVIDIABackup: Bool = false, usesForma: Bool = false) throws {
         guard let port = ProcessInfo.processInfo.environment["TEXT_MOTION_SCENE_TEST_PORT"] else {
             throw XCTSkip("Run against the local scene API fixture.")
         }
@@ -447,6 +451,7 @@ final class MockFlowTests: XCTestCase {
         waitUntil(app.buttons["Done"], predicate: "exists == true", timeout: 5)
         var briefText = expectNVIDIABackup ? "A five-second product scene showing five finishes, backup test."
             : "A five-second product scene showing five finishes."
+        if usesForma { briefText = "Forma flange test. Animate a machined 3D flange with a through-hole." }
         if model == "qwen" { briefText += " Qwen4 test." }
         if model == "xkiroQwen" { briefText += " Xkiro test." }
         brief.typeText(briefText)
@@ -515,6 +520,12 @@ final class MockFlowTests: XCTestCase {
         XCTAssertFalse(playback.exists)
         waitUntil(approve, predicate: "enabled == true", timeout: 15)
         approve.tap()
+        if usesForma {
+            let retry = app.buttons["Retry Build"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 30), app.debugDescription)
+            XCTAssertTrue(app.staticTexts["Playground error"].label.contains("missing the Forma program block"))
+            retry.tap()
+        }
         XCTAssertTrue(playback.waitForExistence(timeout: 60), app.debugDescription)
         waitUntil(playback, predicate: "enabled == true", timeout: 20)
         let time = app.staticTexts["Scene time"]
@@ -525,7 +536,7 @@ final class MockFlowTests: XCTestCase {
         waitUntil(time, predicate: "label != '\(initialTime)'", timeout: 5)
         XCTAssertTrue(app.buttons["Share HTML"].exists)
         XCTAssertTrue(app.staticTexts["Request token usage"].label.contains("4,000 total"))
-        if modelToSelect != nil {
+        if modelToSelect != nil || usesForma {
             let image = try XCTUnwrap(app.webViews.firstMatch.screenshot().image.cgImage)
             let center = try XCTUnwrap(image.cropping(to: CGRect(x: image.width / 2, y: image.height / 2, width: 1, height: 1)))
             var rgba = [UInt8](repeating: 0, count: 4)

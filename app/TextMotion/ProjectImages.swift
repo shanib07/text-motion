@@ -55,10 +55,32 @@ final class ProjectImages {
             else { return nil }
             CGImageDestinationAddImage(destination, image, nil)
             if CGImageDestinationFinalize(destination), data.length <= 2 * 1024 * 1024 {
-                return ProjectAttachment(name: String(url.lastPathComponent.prefix(150)), data: data as Data)
+                return ProjectAttachment(name: String(url.lastPathComponent.prefix(150)), data: data as Data,
+                                         hasTransparency: Self.hasTransparency(image))
             }
         }
         return nil
+    }
+
+    nonisolated private static func hasTransparency(_ image: CGImage) -> Bool {
+        let rgba = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard [.premultipliedFirst, .premultipliedLast, .first, .last, .alphaOnly].contains(image.alphaInfo),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: rgba),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var hasClearPixel = false
+        var hasVisiblePixel = false
+        for y in 0..<image.height {
+            let row = pixels + y * context.bytesPerRow
+            for x in 0..<image.width {
+                let alpha = row[x * 4 + 3]
+                hasClearPixel = hasClearPixel || alpha < 16
+                hasVisiblePixel = hasVisiblePixel || alpha >= 128
+                if hasClearPixel && hasVisiblePixel { return true }
+            }
+        }
+        return false
     }
 }
 

@@ -10,10 +10,10 @@ Flood-fills the single background colour from the edges, so background-coloured 
 - `--keep-pockets` when an object is the same colour as the background (a yellow folder on yellow).
 - `--no-bottom` when a figure is cut off by the bottom edge and has light clothes (otherwise the fill leaks in).
 - Specks are dropped automatically. Check every cut-out over a loud red background before using it.
-- Gradient or paper-texture backgrounds don't key: either use the whole image as one layer and puppet it (a smooth
-  gradient bends invisibly), or rebuild the scene from shapes.
+- Gradient or paper-texture backgrounds don't key cleanly. Keep the image as a rigid layer or rebuild the scene from
+  shapes when the character cannot be isolated as a transparent cutout.
 
-## 2. Puppet pins (people only) — `scripts/puppet.js`
+## 2. Puppet pins for articulated characters — `scripts/puppet.js`
 After Effects-style puppet: a triangle mesh over the cut-out, bent by pins. Each pin has a rigid move (translate,
 rotate, scale about a pivot); every vertex blends the pins' moves by inverse distance.
 ```js
@@ -26,7 +26,8 @@ P.draw(ctx2d, moves, x*SCALE, y*SCALE, s*SCALE, canvas.width, canvas.height);
   feet/legs** (empty moves) so the figure doesn't drift.
 - Motion that reads as alive: a beat-locked gesture (megaphone punch, tablet tap) with a smaller echo after it, the
   head following a frame late, hair lagging the head (same curve, phase-shifted), a tiny breathing bob on the chest.
-- Only puppet **people**. Hands holding objects, magnets, cards and folders look better moving as plain layers.
+- Use a rig for a character or mascot only when its artwork needs a local bend. Move held objects, magnets, cards and
+  folders as rigid layers.
 - Sticker shadows work on puppets: set `ctx.shadow*` (offsets in device pixels) before `P.draw`.
 - Puppet pages need `--gpu`.
 

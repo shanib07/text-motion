@@ -15,6 +15,12 @@
 		A00000000000000000000035 /* ../service/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000045 /* ../service/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js */; };
 		A00000000000000000000036 /* ../service/node_modules/three/examples/jsm/environments/RoomEnvironment.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000046 /* ../service/node_modules/three/examples/jsm/environments/RoomEnvironment.js */; };
 		A00000000000000000000037 /* ../service/node_modules/three/LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000047 /* ../service/node_modules/three/LICENSE */; };
+		A00000000000000000000039 /* ../service/prompts/saas-animation/forma.md in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000048 /* ../service/prompts/saas-animation/forma.md */; };
+		A00000000000000000000050 /* forma-engine.mjs in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000054 /* forma-engine.mjs */; };
+		A00000000000000000000051 /* forma.wasm in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000055 /* forma.wasm */; };
+		A00000000000000000000052 /* GLTFLoader.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000056 /* GLTFLoader.js */; };
+		A00000000000000000000053 /* BufferGeometryUtils.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000057 /* BufferGeometryUtils.js */; };
+		A00000000000000000000058 /* forma-model.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000059 /* forma-model.js */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -41,6 +47,12 @@
 		A00000000000000000000045 /* ../service/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000046 /* ../service/node_modules/three/examples/jsm/environments/RoomEnvironment.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/examples/jsm/environments/RoomEnvironment.js; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000047 /* ../service/node_modules/three/LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/LICENSE; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000048 /* ../service/prompts/saas-animation/forma.md */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../service/prompts/saas-animation/forma.md"; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000054 /* forma-engine.mjs */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/forma-engine.mjs; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000055 /* forma.wasm */ = {isa = PBXFileReference; lastKnownFileType = file; path = ../service/node_modules/forma-3d/wasm/forma.wasm; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000056 /* GLTFLoader.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/examples/jsm/loaders/GLTFLoader.js; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000057 /* BufferGeometryUtils.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000059 /* forma-model.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/forma-model.js; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -111,6 +123,12 @@
 				A00000000000000000000041 /* ../service/prompts/saas-animation/SKILL.md */,
 				A00000000000000000000042 /* ../service/prompts/saas-animation/style-rules.md */,
 				A00000000000000000000043 /* ../service/prompts/saas-animation/pitfalls.md */,
+				A00000000000000000000048 /* ../service/prompts/saas-animation/forma.md */,
+				A00000000000000000000054 /* forma-engine.mjs */,
+				A00000000000000000000055 /* forma.wasm */,
+				A00000000000000000000056 /* GLTFLoader.js */,
+				A00000000000000000000057 /* BufferGeometryUtils.js */,
+				A00000000000000000000059 /* forma-model.js */,
 				A00000000000000000000044 /* ../service/node_modules/three/build/three.module.min.js */,
 				A00000000000000000000045 /* ../service/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js */,
 				A00000000000000000000046 /* ../service/node_modules/three/examples/jsm/environments/RoomEnvironment.js */,
@@ -209,6 +227,12 @@
 				A00000000000000000000031 /* ../service/prompts/saas-animation/SKILL.md in Resources */,
 				A00000000000000000000032 /* ../service/prompts/saas-animation/style-rules.md in Resources */,
 				A00000000000000000000033 /* ../service/prompts/saas-animation/pitfalls.md in Resources */,
+				A00000000000000000000039 /* ../service/prompts/saas-animation/forma.md in Resources */,
+				A00000000000000000000050 /* forma-engine.mjs in Resources */,
+				A00000000000000000000051 /* forma.wasm in Resources */,
+				A00000000000000000000052 /* GLTFLoader.js in Resources */,
+				A00000000000000000000053 /* BufferGeometryUtils.js in Resources */,
+				A00000000000000000000058 /* forma-model.js in Resources */,
 				A00000000000000000000034 /* ../service/node_modules/three/build/three.module.min.js in Resources */,
 				A00000000000000000000035 /* ../service/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js in Resources */,
 				A00000000000000000000036 /* ../service/node_modules/three/examples/jsm/environments/RoomEnvironment.js in Resources */,

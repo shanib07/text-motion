@@ -186,7 +186,12 @@ enum SceneResponseEvent: Sendable {
 enum SceneGeneration {
     case storyboard
     case revision(SceneStoryboard, notes: String)
-    case animation(approved: SceneStoryboard)
+    case animation(approved: SceneStoryboard, repair: SceneBuildRepair? = nil)
+}
+
+struct SceneBuildRepair {
+    let previousHTML: String
+    let diagnostic: String
 }
 
 struct SceneAPI {
@@ -275,7 +280,9 @@ struct SceneAPI {
 
         var data: [String: Any] = [
             "brief": inputs.brief, "exactCopy": inputs.exactCopy as Any? ?? NSNull(),
-            "assets": inputs.attachments.enumerated().map { ["index": $0.offset, "name": $0.element.name] }
+            "assets": inputs.attachments.enumerated().map { index, asset -> [String: Any] in
+                ["index": index, "name": asset.name, "hasTransparency": asset.hasTransparency]
+            }
         ]
         switch generation {
         case .storyboard:
@@ -283,16 +290,22 @@ struct SceneAPI {
         case .revision(let board, let notes):
             data["previousStoryboard"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
             data["revisionNotes"] = notes
-        case .animation(let board):
+        case .animation(let board, let repair):
             data["approvedStoryboard"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+            if let repair {
+                data["previousHtml"] = repair.previousHTML
+                data["diagnostics"] = repair.diagnostic
+            }
         }
         let input = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
         var content: [[String: Any]] = [["type": "text", "text": String(decoding: input, as: UTF8.self)]]
         for image in inputs.attachments {
             content.append(["type": "image_url", "image_url": ["url": "data:image/png;base64,\(image.data.base64EncodedString())"]])
         }
+        let instructions = try FullScenePage.instructions(for: generation,
+                                                          hasTransparentAssets: inputs.attachments.contains(where: \.hasTransparency))
         body["messages"] = [
-            ["role": "system", "content": try FullScenePage.instructions(for: generation)],
+            ["role": "system", "content": instructions],
             ["role": "user", "content": content]
         ]
         var request = URLRequest(url: url, timeoutInterval: 300)

@@ -11,13 +11,17 @@ struct SceneStoryboard: Codable, Sendable {
         let motion: String
         let transition: String
         let stillSVG: String
+        let puppetAsset: Int?
+        let requiresComplexMesh: Bool?
     }
 
     let title: String
     let duration: Double
     let shots: [Shot]
+    var usesPuppets: Bool { shots.contains { $0.puppetAsset != nil } }
+    var requiresComplexMesh: Bool { shots.contains { $0.requiresComplexMesh == true } }
 
-    static func decode(_ answer: String) throws -> Self {
+    static func decode(_ answer: String, attachments: [ProjectAttachment]) throws -> Self {
         var json = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         if json.hasPrefix("```"), json.hasSuffix("```"), let newline = json.firstIndex(of: "\n") {
             json = String(json[json.index(after: newline)...].dropLast(3))
@@ -33,6 +37,10 @@ struct SceneStoryboard: Codable, Sendable {
             guard abs(shot.start - previousEnd) < 0.02, shot.start >= 0, shot.end > shot.start,
                   !shot.composition.isEmpty, !shot.motion.isEmpty, !shot.transition.isEmpty,
                   svg.hasPrefix("<svg "), svg.hasSuffix("</svg>") else { throw SceneError.storyboardResponse }
+            if let index = shot.puppetAsset {
+                guard attachments.indices.contains(index), attachments[index].hasTransparency,
+                      svg.contains("{{asset:\(index)}}") else { throw SceneError.storyboardResponse }
+            }
             previousEnd = shot.end
         }
         guard abs(previousEnd - board.duration) < 0.02 else { throw SceneError.storyboardResponse }

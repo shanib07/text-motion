@@ -1,6 +1,6 @@
 # Style rules (and why)
 
-Every rule here came from a designer's notes on real rounds. Apply them to every graphic, not just the one a note was about.
+Use the art direction that fits the brief, visual style, and medium of the scene.
 
 ## Story
 - A short ad tells one **journey** in 5–10 beats (an app: open → content → browse → choose → use → brand; a marketplace:
@@ -39,7 +39,7 @@ Every rule here came from a designer's notes on real rounds. Apply them to every
 - For physical products, light from one source (see `blender.md`).
 
 ## Ending
-- Spec or not, know what the ad asks the viewer to do, and say it: "On the App Store now", a URL, a sign-up.
+- Use the approved call to action when the brief calls for one. A final image, motion, or title can carry the ending of other scenes.
 
 ## Framing
 - Dead centre for the subject (invisible crosshair). Keep end cards perfectly centred: no camera drift on the last shot,
@@ -63,8 +63,8 @@ Every rule here came from a designer's notes on real rounds. Apply them to every
 - Rebuild anything the camera gets close to as vector (icons, the home screen, wordmarks) so it's sharp at 4K.
 - Phones: build them (black glass, thin bezel, titanium or space-black frame with depth slices, dynamic island, subtle
   glass reflection). Skip side buttons unless you can place them exactly.
-- Brand illustration systems: cut characters out and puppet them; **redraw objects as shapes** rather than cutting them
-  into awkward pieces (see `engine-2d-puppet.md`).
+- Use a puppet rig when an illustrated character needs a local bend or articulated gesture. Move rigid props as separate
+  layers, and redraw overlapping objects as shapes so hidden edges are available during movement.
 - Spec ads: small disclaimer at the end; never claim to be the brand or reuse their campaign lines.
 
 ## Feel

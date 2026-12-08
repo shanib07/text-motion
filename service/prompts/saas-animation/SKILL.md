@@ -102,6 +102,7 @@ Check these with the user before anything is published:
 |---|---|
 | deciding look, motion, transitions, text, endings | `references/style-rules.md` |
 | building UI or game worlds in 3D in the browser | `references/engine-3d.md` |
+| building a complex rigid mesh with recesses, openings, or fitted parts | [Forma](forma.md) when the host provides it |
 | animating illustrations | `references/engine-2d-puppet.md` |
 | making a photoreal product or a flat silhouette version | `references/blender.md` |
 | running the ad into real footage | `references/into-footage.md` |

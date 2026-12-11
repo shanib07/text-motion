@@ -2,6 +2,21 @@ const maxModelBytes = 4 * 1024 * 1024;
 // Some generated programs use a width alone to mean a bevel on all edges.
 // Skip quoted strings and comments so only an actual pipe call is changed.
 const widthOnlyBevel = /"[^"\r\n]*"|'[^'\r\n]*'|#[^\r\n]*|(\|\s*bevel\s*\()\s*(\+?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*\)/g;
+const materialTokens = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|#[^\r\n]*|\|\s*mat\s*\(|[()]|\bmetalness(?=\s*=)/g;
+
+function normalizeFormaProgram(source) {
+  let materialDepth = 0;
+  return source.replace(widthOnlyBevel, (match, call, width) => {
+    return call ? call + '"all", ' + width + ')' : match;
+  }).replace(materialTokens, token => {
+    if (token.startsWith('|')) materialDepth = 1;
+    else if (materialDepth > 0 && token === '(') materialDepth++;
+    else if (materialDepth > 0 && token === ')') materialDepth--;
+    // Three.js calls this metalness. Forma-Pipe accepts metallic.
+    else if (materialDepth === 1 && token === 'metalness') return 'metallic';
+    return token;
+  });
+}
 
 // Forma 0.4.1's WASM ABI, shared by the Node and WebKit workers.
 export async function buildFormaGlb(program, wasm) {
@@ -11,9 +26,7 @@ export async function buildFormaGlb(program, wasm) {
   if (!input.length || input.length > 16 * 1024) {
     throw new Error('Use a Forma program between 1 byte and 16 KiB.');
   }
-  const corrected = source.replace(widthOnlyBevel, (match, call, width) => {
-    return call ? call + '"all", ' + width + ')' : match;
-  });
+  const corrected = normalizeFormaProgram(source);
   const programBytes = corrected === source ? input : encoder.encode(corrected);
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const api = instance.exports;

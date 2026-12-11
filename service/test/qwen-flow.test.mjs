@@ -67,10 +67,23 @@ test('Forma accepts bare bevel widths and preserves quoted arguments', async () 
   assert.deepEqual(await buildFormaGlb(shorthand, wasm), expected);
 });
 
+test('Forma repairs the reported metalness keyword inside the material call', async () => {
+  const wasm = await readFile(new URL('../node_modules/forma-3d/wasm/forma.wasm', import.meta.url));
+  const program = `part = box(2.0, 1.05, 3.0)
+  | bevel("all", 0.17)
+  | cut(box(1.62, 0.70, 3.6))
+  | mat("metalness=label", color=[0.86, 0.90, 0.95], roughness=0.05, metalness=0.0)`;
+  const corrected = program.replace('metalness=0.0', 'metallic=0.0');
+  assert.deepEqual(await buildFormaGlb(program, wasm), await buildFormaGlb(corrected, wasm));
+});
+
 test('Qwen includes the Forma guide only for requests with complex 3D cues or an explicit Forma mention', async () => {
   const prompts = [];
   const qwen = qwenProvider({ apiKey: 'sk-qwen-test', workspace: 'test-workspace', send: async (_url, options) => {
-    prompts.push(JSON.parse(options.body).messages[0].content);
+    const body = JSON.parse(options.body);
+    assert.equal(Object.hasOwn(body, 'thinking_budget'), false);
+    assert.equal(Object.hasOwn(body, 'max_completion_tokens'), false);
+    prompts.push(body.messages[0].content);
     return Response.json({ choices: [{ finish_reason: 'stop', message: { content: scene } }] });
   } });
   const complex = { brief: 'A 3D turntable of a housing with recessed buttons and vent slots.', assets: [] };
@@ -81,6 +94,9 @@ test('Qwen includes the Forma guide only for requests with complex 3D cues or an
   await qwen({ brief: 'Make a product shot using Forma.', assets: [] });
   assert.deepEqual(prompts.map(prompt => prompt.includes('# Procedural 3D geometry with Forma')), [true, true, false, false, true]);
   assert.match(prompts[0], /text-motion\/forma-model/);
+  assert.match(prompts[0], /Always spell it `metallic` in Forma/);
+  assert.match(prompts[0], /finite stop offsets in \[0,1\]/);
+  assert.doesNotMatch(prompts[0], /wait for them to approve|templates\/template-3d/);
   assert.doesNotMatch(prompts[0], /lamp shade|charging case|earbuds/i);
   assert.match(prompts[3], /Use 2D layers for typography/);
 });

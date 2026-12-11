@@ -26,6 +26,21 @@ xcodebuild -project app/TextMotion.xcodeproj -scheme TextMotion \
 
 The tests check that approval sends the revised board, that storyboard and animation keep separate diagnostics, and that counts are retained from both complete JSON responses and streamed usage events. They also check that a truncated stream can report usage after `finish_reason: length` and that an interrupted response without usage shows counts as unavailable.
 
+For generation repair, use the same fixture with these simulator tests:
+
+- `testPhoneRepairsStoryboardTimingAndGradientError` checks that a storyboard with an invalid starting time cannot be approved, that a later Canvas gradient error is caught before Share HTML is offered, and that each retry sends the failed output and its diagnostic.
+- `testPhoneRetriesMissingFormaProgramAndPreviewsEmbeddedModel` checks that Retry Build carries the Forma error and the approved board. The replacement uses `metalness` in a Forma material call so the test also exercises local normalization before preview.
+- `testPhoneRunsQwenScene` checks that Qwen4 Max storyboard and animation requests enable thinking without app-injected `thinking_budget`, `max_completion_tokens`, or `max_tokens` fields, then verifies normal playback through the approval flow.
+- `testPlaygroundEditsAndResetsSeparateStagePrompts` checks that each edited system prompt reaches the provider at its own stage and that resetting the animation prompt allows a rebuild from the same approved board.
+
+The uncapped Qwen assertion means only that Text Motion does not add a token budget. It does not bypass Model Studio quota, model limits, network/request timeouts, or the 1 MiB complete-HTML safety check.
+
+## HyperMotion on iPhone
+
+Use the same loopback fixture and simulator test environment above. The HyperMotion tests verify the verbatim upstream context and user copy, one-call generation, local playback and seeking, validation failures, repair, and cancellation. To run `testHyperMotionUsesOrderedReferenceImages`, put two different PNGs named `hyper-motion-first.png` and `hyper-motion-second.png` in the simulator's **On My iPhone → Downloads** folder and set `TEST_RUNNER_TEXT_MOTION_HYPERMOTION_IMAGE_TEST=1`.
+
+The fixture at `service/test/fixtures/hypermotion/index.html` expects the host to load GSAP. For an official CLI check, copy the fixture into a temporary project, add `<script src="lib/gsap.min.js"></script>` to the document head, and copy `service/node_modules/gsap/dist/gsap.min.js` to that path in the temporary project. Run `npx hyperframes@0.10.30 check --json <project-directory>` with Chrome and Node 22.19 or later.
+
 ## Known-good fixture
 
 Use the brief “Make a bold launch teaser for a note-taking app. Start calmly, emphasize the word ‘focus,’ and finish on a clean title card.” The deterministic mock uses a restrained word rise, a shared accent shape that moves between beats, and a final centered title. Store the brief and expected plan with the service tests. Keep the scene template in one place for both runtime and tests.

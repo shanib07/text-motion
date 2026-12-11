@@ -22,7 +22,7 @@ const repairableSceneErrors = new Set([
 ]);
 const repairableFullSceneErrors = new Set([
   'invalid_scene_html', 'invalid_render_contract', 'invalid_frames', 'animation_error',
-  'browser_restriction', 'frame_capture_failed', 'invalid_forma',
+  'browser_restriction', 'frame_capture_failed', 'invalid_forma', 'qwen_incomplete',
 ]);
 const notFound = () => new ServiceError(404, 'not_found', 'The requested project or artifact is unavailable.');
 const conflict = (code, message) => new ServiceError(409, code, message);

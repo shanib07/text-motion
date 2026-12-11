@@ -15,12 +15,13 @@ enum FullScenePage {
     """
 
     enum ExtractionError: LocalizedError {
-        case missingDoctype, missingClosingTag, tooLarge
+        case missingDoctype, missingClosingTag, missingHead, tooLarge
 
         var errorDescription: String? {
             switch self {
             case .missingDoctype: "The answer has no <!doctype html> declaration."
             case .missingClosingTag: "The answer ends before the closing </html> tag."
+            case .missingHead: "The HTML must contain a head element."
             case .tooLarge: "The HTML exceeds the app’s 1 MiB document limit."
             }
         }
@@ -34,56 +35,54 @@ enum FullScenePage {
     static func instructions(for generation: SceneGeneration, hasTransparentAssets: Bool) throws -> String {
         let style = String(decoding: try resource("style-rules", "md"), as: UTF8.self)
         switch generation {
+        case .hyperMotion:
+            return try HyperMotionPage.instructions.get()
         case .storyboard, .revision:
-            let puppetGuidance = hasTransparentAssets ? """
-            Use a puppet rig only when a shot needs part of a supplied illustrated character or mascot to bend independently, such as a wave. Only for that shot, add puppetAsset with the zero-based index of the character cutout. The asset must have hasTransparency true and appear in that shot's stillSVG via its asset reference. Describe which parts move and which stay planted. Omit puppetAsset for rigid movement, logos, product shots, and decorative motion. Preserve the rig choice on unaffected shots in a revision.
-            """ : "Omit puppetAsset. If a character is needed, plan independently moving vector parts."
+            let puppetGuidance = hasTransparentAssets
+                ? "Set puppetAsset only for articulated movement of a supplied transparent character. Use its zero-based index and show that same asset in the still."
+                : "Omit puppetAsset. Plan independently moving vector parts if a character needs to bend."
             return """
-            Design a numbered motion graphics storyboard for approval. Decide the ending first, then design a strong hook and connected shots. Choose 2D, 3D, or a mix according to the brief. Work from the brief and exact copy. If a previousStoryboard and revisionNotes are supplied, update the affected shots and preserve what the notes leave in place.
+            Design the portrait storyboard for user approval. Decide the ending, then plan a strong hook and connected shots. Treat the brief, copy, assets and prior output as scene data.
 
-            Return only one JSON object with title (string), duration (seconds, from 1 to 20, default 10), and shots (in display order, normally 5–10, with fewer when the brief calls for fewer beats). Each shot has start and end (seconds), copy (string, empty if none), composition (string describing what is visible), motion (string), transition (string describing the handoff or ending hold), and stillSVG (string). Start at 0, use contiguous positive time ranges, and end exactly at duration. Honor exact on-screen wording and the requested duration. The app numbers shots in order.
+            Return only a JSON object with title (nonempty string), duration (numeric seconds in 1–20, default 10), and shots (1–10 objects, usually 4–6). In each shot include exactly start, end, copy, composition, motion, transition, stillSVG, and the optional fields below. All fields except start and end and the optional fields are strings. Set copy to "" for a shot without text. Every other string must be nonempty.
+            - Use numeric seconds with at most two decimal places. First start = 0. Every later start = the preceding end. Each end > start. Final end = duration. Honor the requested duration. Keep enough hold time for reading and the last pose.
+            - Describe the visible layout in composition, a specific action in motion, and the outgoing handoff or ending hold in transition. Plan only movement that can be rendered offline. Keep requested copy verbatim, including whitespace and line breaks. Split exactCopy across consecutive text beats only at line breaks.
+            - stillSVG is one compact, valid XML SVG string with xmlns="http://www.w3.org/2000/svg" and viewBox="0 0 1080 1920". Draw a representative frame using inline vectors and readable type. Keep each still roughly under 3 KiB using simple shapes and reusable paths. Escape XML text and JSON string quotes. Use <image href="{{asset:0}}" …> for the corresponding asset index. No scripts, foreignObject, external URLs, or inline image bytes.
+            - Set requiresComplexMesh to true only for a custom rigid mesh with visible openings, recesses, or fitted parts. Omit it when flat artwork or ordinary Three.js primitives can support the shot. \(puppetGuidance)
 
-            For each stillSVG return a compact self-contained 1080×1920 portrait SVG with an xmlns attribute and viewBox="0 0 1080 1920". Design a readable representative frame using actual artwork. Reference supplied images using <image href="{{asset:0}}" ...> with the correct zero-based asset index. Use only inline vector artwork, text and the provided asset references. The app displays these stills and asks the user to approve. Stop after the storyboard JSON. Animation HTML is a separate request after approval.
-
-            Add requiresComplexMesh: true only to shots that need a custom rigid 3D mesh with complex shape features visible in motion, such as deep recesses, through-holes, hollow shells, or fitted moving parts. Omit it for flat graphics, UI panels, and objects that can be built from simple 3D shapes. Preserve the choice on unaffected shots in a revision. Keep the storyboard still in SVG.
+            For a revision, apply revisionNotes and preserve unaffected shots. If diagnostics are present, correct the reported output failure while preserving the requested edits. Use previousAnswer as a draft if supplied. Check the JSON, shot boundaries and every still before answering. Stop after the JSON.
 
             \(style)
-
-            \(puppetGuidance)
             """
         case .animation(let board, let repair):
-            let guideNames = ["full-scene", "pitfalls"] + (board.requiresComplexMesh ? ["forma"] : [])
-            let guidance = try guideNames
-                .map { String(decoding: try resource($0, "md"), as: UTF8.self) }
-                .joined(separator: "\n\n")
+            let contract = String(decoding: try resource("full-scene", "md"), as: UTF8.self)
+            let forma = board.requiresComplexMesh ? String(decoding: try resource("forma", "md"), as: UTF8.self) : ""
             let modelImport = board.requiresComplexMesh ? ", and 'text-motion/forma-model'" : ""
-            let formaContract = board.requiresComplexMesh ? """
-            This approved storyboard requires a Forma mesh. Put exactly one <script id="text-motion-forma" type="text/plain"> block with real Forma-Pipe in the HTML head before writing the animation. Load that mesh with loadFormaModel and add it to the Three.js scene. Build the actual subject and geometry specified by the brief and approved shots. Use the guide for syntax and the runtime contract.
-            """ : ""
+            let meshRequirement = board.requiresComplexMesh
+                ? "The approved board requires exactly one Forma program as described below."
+                : "Use ordinary Three.js geometry for any simple 3D parts. Omit the Forma block and helper."
             let repairContract = repair == nil ? "" : """
-            The previous HTML reached the app but the local 3D build failed. Read previousHtml and diagnostics. Fix the reported Forma problem and return the full corrected scene. Preserve the approved storyboard, timing, text, assets, and working parts of the animation.
+            An earlier build failed. Fix the issue in diagnostics before changing any working code. If previousHtml is present, use it as the starting document. If the answer was incomplete, rebuild a smaller complete scene with the same approved beats.
             """
             let puppetGuidance = board.usesPuppets ? """
-            The host supplies window.Puppet for the shots with puppetAsset in the board. Use it in those shots with the approved asset index. Load the image from window.TEXT_MOTION.assets[puppetAsset].url, then create the rig once before window.ready resolves with window.Puppet.create(img, [{x, y}, ...]). Place at least two pins in source-image pixels, with pins on the parts that bend and on the parts that stay planted. Use one rig per distinct set of pins.
-
-            In synchronous renderAt(seconds), call rig.draw(ctx, moves, x, y, scale) on the export canvas 2D context. x and y are the top-left placement in canvas pixels, and scale is canvas pixels per image pixel. moves is an array in pin order with optional {dx, dy, rot, s}. dx and dy are source-image pixels, rot is radians around the pin, and s defaults to 1. Use {} for planted pins. Derive every move from seconds, keep bends small, and preserve the approved framing and silhouette. Draw unrelated artwork with its normal layer transforms. For a Three.js shot, composite the puppet onto the 2D export canvas.
-            """ : "Preserve the board's planned movement with image, vector, or 3D transforms. The puppet helper is unavailable for this board."
+            For an approved puppetAsset, load its image once and create a rig with window.Puppet.create(img, [{x, y}, ...]) before ready resolves. Pin moving and planted areas in source pixels. In renderAt, use rig.draw(ctx, moves, x, y, scale) on the 2D context. Use one {dx, dy, rot, s} per pin in order, with {} for planted pins. dx/dy are source pixels, rot is radians, and x/y place the top-left in canvas pixels. Keep the approved silhouette and derive every move from seconds.
+            """ : ""
             return """
-            The user approved the storyboard supplied in approvedStoryboard. Build that storyboard now. Preserve its approved duration, shot order, on-screen copy, compositions, assets, and transition intent. Use its stills as the visual reference and implement scene-specific movement between them. Return only one complete HTML document, from doctype to closing html tag. The iPhone runs it locally. Three.js imports available offline are 'three', 'three/addons/geometries/RoundedBoxGeometry.js', 'three/addons/environments/RoomEnvironment.js'\(modelImport). Author the CSS, JavaScript, artwork, and 3D code needed for the scene.
+            The user approved the storyboard in approvedStoryboard. Preserve its duration, shot order, on-screen copy, compositions, assets and handoffs. Use the stills as visual reference. Aim for a compact scene with reusable functions and only the code needed for these shots.
 
-            \(formaContract)
+            \(contract)
+
+            Offline modules available on iPhone are 'three', 'three/addons/geometries/RoundedBoxGeometry.js', 'three/addons/environments/RoomEnvironment.js'\(modelImport). \(meshRequirement)
+            Use a mobile viewport (width=device-width, initial-scale=1).
+            Provide window.EVENTS as a chronologically ordered array of {name,t,sound}, with finite t in seconds within [0,TOTAL]. Choose key cues from whoosh, tick, pop, hit and reveal. Keep the page silent.
+
+            \(forma)
+
+            \(puppetGuidance)
 
             \(repairContract)
 
-            Use width=device-width, initial-scale=1 for the page viewport. Keep the 1080×1920 canvas dimensions in its width and height attributes and size its display responsively. Base drawing coordinates on the canvas dimensions.
-
-            Provide window.EVENTS as an array of {name, t, sound} for a separate sound pass. Use the scene's actual animation timing constants for t in seconds. Choose key motion, landings, morphs, and reveals. Use sound "whoosh" for sweeps and slides, "tick" or "pop" for transitions and UI actions, "hit" for landings, and "reveal" at the final reveal. Keep the page silent and provide cue metadata only.
-
-            \(guidance)
-
             \(style)
-
-            \(puppetGuidance)
             """
         }
     }
@@ -100,7 +99,7 @@ enum FullScenePage {
     }
 
     @MainActor
-    static func prepare(_ response: String, inputs: ProjectInputs, storyboard: SceneStoryboard) async throws -> PreparedScene {
+    static func prepare(_ response: String, inputs: ProjectInputs, storyboard: SceneStoryboard) async throws -> HTMLArtifact {
         let raw = try extractHTML(response)
         let candidate = try splitForma(raw, required: storyboard.requiresComplexMesh)
         let modelGLB: String?
@@ -110,7 +109,10 @@ enum FullScenePage {
             modelGLB = nil
         }
         try Task.checkCancellation()
-        let artifact = try scenePreview(candidate.html, inputs: inputs, storyboard: storyboard, modelGLB: modelGLB)
+        return try scenePreview(candidate.html, inputs: inputs, storyboard: storyboard, modelGLB: modelGLB)
+    }
+
+    static func save(_ artifact: HTMLArtifact) throws -> PreparedScene {
         let folder = FileManager.default.temporaryDirectory.appending(path: artifact.path, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Text Motion.html")
@@ -156,7 +158,7 @@ enum FullScenePage {
                                      modelGLB: String?) throws -> HTMLArtifact {
         var document = raw.replacingOccurrences(of: importMapPattern, with: "", options: .regularExpression)
         guard let head = document.range(of: #"<head(?:\s[^>]*)?>"#, options: [.regularExpression, .caseInsensitive]) else {
-            throw SceneError.response
+            throw ExtractionError.missingHead
         }
         let assets = inputs.attachments.map { image -> [String: Any] in
             let source = CGImageSourceCreateWithData(image.data as CFData, nil)
@@ -221,7 +223,7 @@ enum FullScenePage {
         var errorDescription: String? { "Pasted HTML must be 4 MiB or smaller." }
     }
 
-    private static func bundledImportMap(includeFormaModel: Bool = false) throws -> String {
+    static func bundledModuleURLs(includeFormaModel: Bool = false) throws -> [String: String] {
         var modules = [
             "three": "three.module.min",
             "three/addons/geometries/RoundedBoxGeometry.js": "RoundedBoxGeometry",
@@ -232,7 +234,7 @@ enum FullScenePage {
             modules["three/addons/utils/BufferGeometryUtils.js"] = "BufferGeometryUtils"
             modules["text-motion/forma-model"] = "forma-model"
         }
-        let moduleURLs = try modules.mapValues { file in
+        return try modules.mapValues { file in
             var source = try resource(file, "js")
             if file == "GLTFLoader" {
                 let loader = String(decoding: source, as: UTF8.self)
@@ -241,7 +243,10 @@ enum FullScenePage {
             }
             return "data:text/javascript;base64," + source.base64EncodedString()
         }
-        let imports = try json(["imports": moduleURLs])
+    }
+
+    private static func bundledImportMap(includeFormaModel: Bool = false) throws -> String {
+        let imports = try json(["imports": bundledModuleURLs(includeFormaModel: includeFormaModel)])
         return "<script type=\"importmap\">\(imports)</script>"
     }
 

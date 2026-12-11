@@ -1,12 +1,16 @@
 # Current state
 
-Last updated December 5, 2026. The direct iPhone workflow and the Paired Mac service are available.
+Last updated December 11, 2026. The direct iPhone workflow and the Paired Mac service are available.
 
 ## Direct iPhone workflow and token usage
 
 Create and Playground send a storyboard request, show numbered stills, and wait for **Approve & Build** before submitting the approved storyboard for full HTML generation. Each step has its own request, response, provider reasoning when available, and raw events. The token panel shows reported usage per request and totals across the current generation, including revisions and retries.
 
 The direct workflow passed seven iPhone Simulator tests with a local provider fixture. Those checks covered the approval gate, revised boards, separate traces, generated and pasted HTML playback, partial responses, and provider response formats. The token update passed four targeted simulator tests covering streamed usage, Moonshot-style JSON, a missing usage report, and usage arriving after a `length` finish reason. The verified token build was installed on the connected development iPhone. The tests used no provider credits. [Reproduce the simulator checks](testing.md#direct-iphone-workflow)
+
+The iPhone now validates storyboard times and SVG stills before approval. It compiles required Forma geometry and samples animation frames in an offline WebView before enabling preview or sharing. Retry requests carry the failure diagnostic and the prior output when it fits the repair request. The Forma compiler accepts the reported `metalness` spelling in generated material calls by translating it to `metallic`. Playground exposes the full storyboard and animation system prompts for editing, with independent save/reset controls and the approved storyboard passed into animation requests.
+
+On December 8, all 22 service tests passed. Four targeted iPhone 17 Pro Simulator tests passed with a local provider fixture across separate runs, covering a storyboard timing repair, a Canvas gradient error at 2.5 seconds, Forma recovery, uncapped Qwen request fields, editable Playground prompts, and approval of a revised storyboard. The original NOIR answer compiled and passed the offline Chrome scene check at 1080 × 1920, 25 fps and 10 seconds. Qwen4 Max sends `enable_thinking: true` without app-set `thinking_budget`, `max_completion_tokens`, or `max_tokens`; provider/account defaults and the documented timeouts still apply. [Reproduce the generation repair checks](testing.md#direct-iphone-workflow)
 
 ## Workspace
 

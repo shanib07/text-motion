@@ -6,6 +6,7 @@ enum SceneProvider: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var usesNVIDIA: Bool { self == .nvidiaKimi || self == .nvidiaStep }
+    var supportsHyperMotion: Bool { self == .qwen || self == .xkiroQwen }
     var name: String {
         switch self {
         case .nvidiaKimi: "Kimi K3.1 Pro · NVIDIA"
@@ -186,11 +187,12 @@ enum SceneResponseEvent: Sendable {
 enum SceneGeneration {
     case storyboard
     case revision(SceneStoryboard, notes: String)
-    case animation(approved: SceneStoryboard, repair: SceneBuildRepair? = nil)
+    case animation(approved: SceneStoryboard, repair: SceneRepair? = nil)
+    case hyperMotion(repair: SceneRepair? = nil)
 }
 
-struct SceneBuildRepair {
-    let previousHTML: String
+struct SceneRepair {
+    let previousSource: String?
     let diagnostic: String
 }
 
@@ -245,7 +247,8 @@ struct SceneAPI {
         value.utf8.count <= 63 && value.range(of: #"^[a-z0-9]+(?:-[a-z0-9]+)*$"#, options: .regularExpression) != nil
     }
 
-    func makeRequest(_ inputs: ProjectInputs, provider: SceneProvider, workspace: String, generation: SceneGeneration) throws -> SceneRequest {
+    func makeRequest(_ inputs: ProjectInputs, provider: SceneProvider, workspace: String, generation: SceneGeneration,
+                     storyboardRepair: SceneRepair? = nil, systemPrompt: String? = nil) throws -> SceneRequest {
         var url: URL?
         var body: [String: Any]
         switch provider {
@@ -262,7 +265,7 @@ struct SceneAPI {
         case .qwen:
             guard Self.isWorkspace(workspace) else { throw SceneError.invalidWorkspace }
             url = URL(string: "https://\(workspace).ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions")
-            body = ["model": "qwen4-max", "enable_thinking": true, "thinking_budget": 8192, "max_completion_tokens": 36000,
+            body = ["model": "qwen4-max", "enable_thinking": true,
                     "stream": true, "stream_options": ["include_usage": true]]
         case .xkiroQwen:
             url = URL(string: "https://api.xkiro.com/v1/chat/completions")
@@ -293,17 +296,30 @@ struct SceneAPI {
         case .animation(let board, let repair):
             data["approvedStoryboard"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
             if let repair {
-                data["previousHtml"] = repair.previousHTML
+                data["previousHtml"] = repair.previousSource
                 data["diagnostics"] = repair.diagnostic
             }
+        case .hyperMotion(let repair):
+            data["assets"] = inputs.attachments.enumerated().map { index, asset in
+                ["index": index, "name": asset.name, "hasTransparency": asset.hasTransparency,
+                 "path": HyperMotionPage.assetPath(index)] as [String: Any]
+            }
+            if let repair {
+                data["previousHtml"] = repair.previousSource
+                data["diagnostics"] = repair.diagnostic
+            }
+        }
+        if let storyboardRepair {
+            data["diagnostics"] = storyboardRepair.diagnostic
+            data["previousAnswer"] = storyboardRepair.previousSource
         }
         let input = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
         var content: [[String: Any]] = [["type": "text", "text": String(decoding: input, as: UTF8.self)]]
         for image in inputs.attachments {
             content.append(["type": "image_url", "image_url": ["url": "data:image/png;base64,\(image.data.base64EncodedString())"]])
         }
-        let instructions = try FullScenePage.instructions(for: generation,
-                                                          hasTransparentAssets: inputs.attachments.contains(where: \.hasTransparency))
+        let instructions = try systemPrompt ?? FullScenePage.instructions(for: generation,
+                                                           hasTransparentAssets: inputs.attachments.contains(where: \.hasTransparency))
         body["messages"] = [
             ["role": "system", "content": instructions],
             ["role": "user", "content": content]
@@ -326,8 +342,7 @@ struct SceneAPI {
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 300
-        // Streaming responses use the system resource timeout and can keep running while data arrives.
-        if !scene.streams { configuration.timeoutIntervalForResource = 600 }
+        configuration.timeoutIntervalForResource = 600
         configuration.urlCache = nil
         let session = URLSession(configuration: configuration, delegate: SceneRedirectDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }

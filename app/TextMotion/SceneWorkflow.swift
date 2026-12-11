@@ -4,6 +4,7 @@ import Observation
 enum SceneStage: String, CaseIterable {
     case storyboard = "Storyboard"
     case animation = "Animation"
+    case hyperMotion = "HyperMotion"
 }
 
 @MainActor
@@ -21,14 +22,20 @@ final class SceneWorkflow {
 
     private(set) var storyboardRun: SceneRun?
     private(set) var animationRun: SceneRun?
+    private(set) var hyperMotionRun: SceneRun?
     private(set) var boardPreview: HTMLArtifact?
     private(set) var scene: FullScenePage.PreparedScene?
+    private(set) var hyperMotionPage: HyperMotionPage?
     private(set) var revision = 0
     private(set) var activeStage: SceneStage?
-    private(set) var tokenTotals = SceneTokenTotals()
+    private var tokenTotals = SceneTokenTotals()
+    private var hyperMotionTokenTotals = SceneTokenTotals()
+    private(set) var draftRequests: [SceneStage: String] = [:]
     @ObservationIgnored private var context: RequestContext?
+    @ObservationIgnored private var hyperMotionContext: RequestContext?
     @ObservationIgnored private var board: SceneStoryboard?
     @ObservationIgnored private var storyboardGeneration = SceneGeneration.storyboard
+    @ObservationIgnored private var systemPrompts: [SceneStage: String] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
 
     var isBusy: Bool { activeStage != nil }
@@ -38,7 +45,50 @@ final class SceneWorkflow {
     }
 
     func run(for stage: SceneStage) -> SceneRun? {
-        stage == .storyboard ? storyboardRun : animationRun
+        switch stage {
+        case .storyboard: storyboardRun
+        case .animation: animationRun
+        case .hyperMotion: hyperMotionRun
+        }
+    }
+
+    func tokenTotals(for stage: SceneStage) -> SceneTokenTotals {
+        stage == .hyperMotion ? hyperMotionTokenTotals : tokenTotals
+    }
+
+    func hyperMotion(inputs: ProjectInputs, provider: SceneProvider, workspace: String, send: Bool) {
+        guard !isBusy, provider.supportsHyperMotion else { return }
+        let context = RequestContext(inputs: inputs, provider: provider, workspace: workspace)
+        hyperMotionContext = context
+        hyperMotionTokenTotals = SceneTokenTotals()
+        perform(.hyperMotion, generation: .hyperMotion(), context: context, send: send)
+    }
+
+    func sendHyperMotionRequest(repair: Bool = false) {
+        guard !isBusy, let context = hyperMotionContext else { return }
+        let fix = repair ? hyperMotionRun?.hyperMotionRepair : nil
+        guard !repair || fix != nil else { return }
+        perform(.hyperMotion, generation: .hyperMotion(repair: fix), context: context)
+    }
+
+    func editPrompt(for stage: SceneStage) throws -> (prompt: String, bundled: String)? {
+        guard !isBusy, let context, let generation = requestGeneration(for: stage) else { return nil }
+        let bundled = try FullScenePage.instructions(for: generation,
+                                                    hasTransparentAssets: context.inputs.attachments.contains(where: \.hasTransparency))
+        let prompt = systemPrompts[stage] ?? bundled
+        if run(for: stage)?.request.isEmpty ?? true, draftRequests[stage] == nil {
+            draftRequests[stage] = try makeRequest(generation: generation, context: context, systemPrompt: prompt,
+                                                   storyboardRepair: stage == .storyboard ? storyboardRun?.storyboardRepair : nil).inspectionText
+        }
+        return (prompt, bundled)
+    }
+
+    func savePrompt(_ override: String?, for stage: SceneStage) throws {
+        guard !isBusy, let context, let generation = requestGeneration(for: stage) else { return }
+        let draft = try makeRequest(generation: generation, context: context, systemPrompt: override,
+                                    storyboardRepair: stage == .storyboard ? storyboardRun?.storyboardRepair : nil)
+        systemPrompts[stage] = override
+        draftRequests[stage] = draft.inspectionText
     }
 
     func storyboard(inputs: ProjectInputs, provider: SceneProvider, workspace: String, send: Bool = true) {
@@ -52,12 +102,13 @@ final class SceneWorkflow {
         perform(.storyboard, generation: .storyboard, context: context, send: send)
     }
 
-    func retryStoryboard(useBackup: Bool = false) {
-        guard !isBusy, boardPreview == nil, let context else { return }
+    func sendStoryboardRequest(useBackup: Bool = false) {
+        guard !isBusy, let context else { return }
         guard !useBackup || storyboardRun?.offersBackup == true else { return }
         let selected = useBackup ? context.nvidiaBackup : context
         self.context = selected
-        perform(.storyboard, generation: storyboardGeneration, context: selected)
+        perform(.storyboard, generation: storyboardGeneration, context: selected,
+                storyboardRepair: storyboardRun?.storyboardRepair)
     }
 
     func revise(_ notes: String, displayedID: String) {
@@ -65,12 +116,11 @@ final class SceneWorkflow {
         let notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !notes.isEmpty else { return }
         storyboardGeneration = .revision(board, notes: notes)
-        clearBoard()
         perform(.storyboard, generation: storyboardGeneration, context: context)
     }
 
     func approve(displayedID: String, useBackup: Bool = false) {
-        guard !isBusy, scene == nil, boardPreview?.id == displayedID, let board, let context else { return }
+        guard !isBusy, boardPreview?.id == displayedID, let board, let context else { return }
         guard !useBackup || animationRun?.offersBackup == true else { return }
         let repair = animationRun?.buildRepair
         perform(.animation, generation: .animation(approved: board, repair: repair),
@@ -89,18 +139,37 @@ final class SceneWorkflow {
         boardPreview = nil
         animationRun = nil
         scene = nil
+        draftRequests[.animation] = nil
     }
 
-    private func perform(_ stage: SceneStage, generation: SceneGeneration, context: RequestContext, send: Bool = true) {
+    private func requestGeneration(for stage: SceneStage) -> SceneGeneration? {
+        switch stage {
+        case .storyboard: return storyboardGeneration
+        case .animation: return board.map { .animation(approved: $0, repair: animationRun?.buildRepair) }
+        case .hyperMotion: return nil
+        }
+    }
+
+    private func makeRequest(generation: SceneGeneration, context: RequestContext,
+                             systemPrompt: String?, storyboardRepair: SceneRepair? = nil) throws -> SceneRequest {
+        try SceneAPI().makeRequest(context.inputs, provider: context.provider, workspace: context.workspace,
+                                   generation: generation, storyboardRepair: storyboardRepair,
+                                   systemPrompt: systemPrompt)
+    }
+
+    private func perform(_ stage: SceneStage, generation: SceneGeneration, context: RequestContext, send: Bool = true,
+                         storyboardRepair: SceneRepair? = nil) {
         var run = SceneRun(model: context.provider.name)
+        draftRequests[stage] = nil
         do {
             guard !context.inputs.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                run.error = "Enter a creative brief to create a storyboard."
+                run.error = stage == .hyperMotion ? "Enter a creative brief to generate HyperMotion."
+                                                  : "Enter a creative brief to create a storyboard."
                 set(run, for: stage)
                 return
             }
-            let request = try SceneAPI().makeRequest(context.inputs, provider: context.provider,
-                                                     workspace: context.workspace, generation: generation)
+            let request = try makeRequest(generation: generation, context: context,
+                                          systemPrompt: systemPrompts[stage], storyboardRepair: storyboardRepair)
             run.request = request.inspectionText
             set(run, for: stage)
             guard send else { return }
@@ -131,7 +200,8 @@ final class SceneWorkflow {
             current.reasoning = redacted(current.reasoning, key: key)
             current.ended = .now
             set(current, for: stage)
-            tokenTotals.record(current.usage)
+            if stage == .hyperMotion { hyperMotionTokenTotals.record(current.usage) }
+            else { tokenTotals.record(current.usage) }
             activeStage = nil
             task = nil
         }
@@ -149,7 +219,10 @@ final class SceneWorkflow {
             current.answer = redacted(source, key: key)
             switch generation {
             case .storyboard, .revision:
-                let received = try SceneStoryboard.decode(current.answer, attachments: context.inputs.attachments)
+                let received = try SceneStoryboard.decode(current.answer, inputs: context.inputs)
+                animationRun = nil
+                scene = nil
+                draftRequests[.animation] = nil
                 boardPreview = received.preview(attachments: context.inputs.attachments)
                 board = received
                 revision += 1
@@ -160,8 +233,22 @@ final class SceneWorkflow {
                     current.state = "Building 3D model"
                     set(current, for: stage)
                 }
-                scene = try await FullScenePage.prepare(current.html, inputs: context.inputs, storyboard: approved)
-                current.state = "HTML received"
+                let artifact = try await FullScenePage.prepare(current.html, inputs: context.inputs, storyboard: approved)
+                current.state = "Checking animation"
+                set(current, for: stage)
+                try await ArtifactWebView.validateScene(artifact, storyboard: approved)
+                try Task.checkCancellation()
+                scene = try FullScenePage.save(artifact)
+                current.state = "Ready to preview"
+            case .hyperMotion:
+                current.html = try FullScenePage.extractHTML(current.answer)
+                current.state = "Checking HyperFrames playback"
+                set(current, for: stage)
+                let page = HyperMotionPage(source: current.html, attachments: context.inputs.attachments)
+                try await HyperMotionWebView.validate(page)
+                try Task.checkCancellation()
+                hyperMotionPage = page
+                current.state = "Ready to preview"
             }
         } catch {
             current.state = Task.isCancelled ? "Cancelled" : "Request failed"
@@ -170,9 +257,22 @@ final class SceneWorkflow {
                     SceneError.storyboardResponse
                 } else { error }
                 current.error = redacted(failure.localizedDescription, key: key)
-                if error is FormaModeler.Failure, !current.html.isEmpty {
+                if error is FormaModeler.Failure {
                     current.state = "3D build failed"
-                    current.formaBuildFailed = true
+                    current.repairableOutput = true
+                } else if error is ArtifactWebView.SceneValidationError {
+                    current.state = "Animation check failed"
+                    current.repairableOutput = true
+                } else if stage == .hyperMotion, !current.html.isEmpty {
+                    current.state = "HyperFrames check failed"
+                    current.repairableOutput = true
+                } else if error is FullScenePage.ExtractionError || error is SceneStoryboard.ValidationError {
+                    current.repairableOutput = true
+                } else if let sceneError = error as? SceneError {
+                    switch sceneError {
+                    case .incomplete, .response, .timeout, .interrupted: current.repairableOutput = true
+                    default: break
+                    }
                 }
                 current.offersBackup = context.provider == .nvidiaKimi && (error as? SceneError)?.offersNVIDIABackup == true
             }
@@ -186,6 +286,7 @@ final class SceneWorkflow {
         switch stage {
         case .storyboard: storyboardRun = run
         case .animation: animationRun = run
+        case .hyperMotion: hyperMotionRun = run
         }
     }
 }
@@ -223,10 +324,21 @@ struct SceneRun {
     var wire = ""
     var html = ""
     var error: String?
-    var formaBuildFailed = false
-    var buildRepair: SceneBuildRepair? {
-        guard formaBuildFailed, let error, !html.isEmpty else { return nil }
-        return SceneBuildRepair(previousHTML: html, diagnostic: error)
+    var repairableOutput = false
+    var buildRepair: SceneRepair? {
+        guard repairableOutput, let error else { return nil }
+        let previous = !html.isEmpty && html.utf8.count <= 80 * 1024 ? html : nil
+        return SceneRepair(previousSource: previous, diagnostic: error)
+    }
+    var storyboardRepair: SceneRepair? {
+        guard repairableOutput, let error else { return nil }
+        let previous = !answer.isEmpty && answer.utf8.count <= 48 * 1024 ? answer : nil
+        return SceneRepair(previousSource: previous, diagnostic: error)
+    }
+    var hyperMotionRepair: SceneRepair? {
+        guard repairableOutput, let error else { return nil }
+        let previous = html.isEmpty ? answer : html
+        return SceneRepair(previousSource: previous.isEmpty ? nil : previous, diagnostic: error)
     }
     var offersBackup = false
     private var wireLimited = false

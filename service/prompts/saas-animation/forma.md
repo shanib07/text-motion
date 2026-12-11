@@ -1,55 +1,29 @@
 # Procedural 3D geometry with Forma
 
-Take the subject and visual direction from the brief, supplied assets, and approved storyboard. Use Forma when a shot needs a custom rigid mesh with features such as openings, recesses, or interlocking geometry. Prefer a supplied, usable GLB when the host can load it. Use Three.js primitives or extrusions for simple geometry and use 2D artwork for flat graphics.
+Text Motion compiles Forma-Pipe 0.4.1 in strict mode before running the browser scene. Place exactly one plain DSL program in `<script id="text-motion-forma" type="text/plain">` in the head. The host exports the last assigned part as a GLB. Keep the program at most 16 KiB and the mesh at most 4 MiB. Use Forma for the required rigid part and author simple or independently moving parts separately in Three.js.
 
-## Build the mesh
+## Forma-Pipe syntax
 
-- Pick one set of dimensions and keep width, depth, cavity sizes, wall thickness, and hinge clearances consistent. Prefer supplied measurements or use proportional scene units when the brief gives no dimensions.
-- Text Motion uses Forma-Pipe 0.4.1. Submit one program for the complex rigid mesh. The host evaluates it once in strict mode and exports the last assigned part. Build and animate any additional simple moving parts as separate Three.js objects.
-- Choose primitives for the subject. `box(width, depth, height)` creates a block. `cyl(radius, height, segs=32)` creates a cylinder. `cone(bottomRadius, topRadius, height)` creates a frustum. Forma coordinates map to Three.js as `(x, z, -y)`. Cut cleanly through a surface when it needs an opening.
-- Pass the edge selector before the bevel width. Use `bevel("all", 0.06)` for every edge or `bevel("vertical", 0.06)` for the vertical edges. Forma 0.4.1 expects that selector before the number.
+Prefer this tested subset. Use the signatures exactly as written and choose dimensions for the approved subject. Pipe operations start with `|` on continuation lines.
 
-In the returned HTML, place the program in a single `<script id="text-motion-forma" type="text/plain">` block. Use plain Forma-Pipe inside that block. The host removes it and embeds the GLB. The code below demonstrates the format and operation syntax. Choose the actual shape and dimensions from the scene.
+- `box(width, depth, height)` and `cyl(radius, height, segs=24)`. Dimensions are positive. Forma's Z axis is up. The embedded GLB maps `(x,y,z)` to Three.js `(x,z,-y)`.
+- `bevel("all", width)` or `bevel("vertical", width)`. Pass the quoted selector first and keep the width smaller than the feature.
+- `cut(tool)`, `add(tool)`, `move(x,y,z)`, and `rot(rx,ry,rz)` (degrees). Position the tool to intersect a solid. Extend a through-cut past both faces and keep nonzero wall thickness.
+- `mat("name", color=(r,g,b), metallic=0.2, roughness=0.35)`. Use numeric RGB channels, metallic, and roughness in [0,1]. Allowed keywords for `mat` are `name, color, metallic, m, roughness, r, faces, tag`. Always spell it `metallic` in Forma. Three.js uses a different spelling, `metalness`, in its JavaScript material options only. Put glass transmission, opacity, and other renderer-specific material settings in Three.js.
+
+Example of a complete block (adapt the mesh and material to the brief):
 
 ```html
 <script id="text-motion-forma" type="text/plain">
 part = box(2, 1.4, 0.3)
   | bevel("all", 0.06)
   | cut(cyl(0.25, 0.8, segs=24))
+  | mat("brushed_alloy", color=(0.65,0.7,0.8), metallic=0.6, roughness=0.3)
 </script>
 ```
 
-## Load, size, and place the model
+## Browser side
 
-Import the host's `loadFormaModel` from `text-motion/forma-model`. It loads the embedded GLB, places the bottom center at the origin, and returns the measured dimensions as `size.x` (width), `size.y` (height), and `size.z` (depth). Pass `width` to scale all axes proportionally. Omit it to keep the exported size. Leave the returned group at unit scale and attach it once, inside `window.ready`.
+Import `loadFormaModel` and optionally `getHeroFrame` from `text-motion/forma-model`. Inside `window.ready`, `await loadFormaModel()` once and add its returned `object` to the assembly. The helper anchors the returned group at bottom-center and returns `size` in Three.js axes. Pass `{width: desiredWidth}` only to scale the whole model proportionally. Use measured size to fit extra parts and frame the subject. Use `getHeroFrame(camera, assembly)` after attaching the full subject if needed. Let loader failures reject ready. Reuse the mesh during rendering and derive its pose from seconds.
 
-```js
-import { getHeroFrame, loadFormaModel } from 'text-motion/forma-model';
-
-const assembly = new THREE.Group();
-scene.add(assembly);
-let hero;
-window.ready = (async () => {
-  const { object, size } = await loadFormaModel();
-  assembly.add(object);
-  // Attach any other parts using size and the modeled feature positions.
-  // Put the assembly into its final pose before measuring the hero frame.
-  hero = getHeroFrame(camera, assembly);
-  const view = new THREE.Vector3(1, 0.7, 2).normalize();
-  camera.position.copy(hero.target).addScaledVector(view, hero.distance);
-  camera.lookAt(hero.target);
-})();
-```
-
-- Attach independently moving parts to the same assembly. Place pivots on the intended motion axes and check for collisions through the move. Use the measured dimensions and modeled features to align them.
-- For a full view, use the target and distance from `getHeroFrame` with the portrait perspective camera. Fit the assembled subject in its intended pose. Use the framing and camera path called for by the scene. An intentional close-up can move closer and crop.
-
-## Light and animate
-
-- Use Three.js for lighting, reflections, camera and object motion, and composition. Match the materials and lighting to the visual direction. Verify the mesh from the angles the camera actually visits.
-- Drive animation from the requested time in synchronous `window.renderAt(seconds)`. Reuse the loaded model. Composite the 3D layer, typography, and overlays into the scene's output canvas.
-- The offline scene supplies `three`, RoundedBoxGeometry, RoomEnvironment, and the Forma helper. Use these local imports.
-
-The program is an offline mesh description. Use local geometric primitives and operations such as `box`, `cyl`, `add`, `cut`, `bevel`, `shell`, and `mat`. Keep it under 16 KiB and the exported mesh under 4 MiB. Avoid external file references and model-generation code in `renderAt`.
-
-On iPhone, supply the program for the approved shots marked `requiresComplexMesh`. In a direct Generate Video request, add the program only if the final design actually needs a complex mesh. For shots served by images or ordinary Three.js geometry, omit the block and Forma helper.
+Use the host's injected GLB only. Omit the block and Forma import for scenes that don't require a complex mesh.

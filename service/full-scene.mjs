@@ -43,9 +43,8 @@ export function fullSceneHtml(source, assets, exactCopy, modelGLB) {
   } });
   const offset = head.index + head[0].length;
   const license = modelGLB ? readFileSync(new URL('./node_modules/three/LICENSE', import.meta.url), 'utf8') : '';
-  const tail = modelGLB
-    ? source.slice(offset).replace(/<script\b[^>]*\btype\s*=\s*(?:"importmap"|'importmap'|importmap)[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    : source.slice(offset);
+  const tail = source.slice(offset)
+    .replace(/<script\b[^>]*\btype\s*=\s*(?:"importmap"|'importmap'|importmap)[^>]*>[\s\S]*?<\/script\s*>/gi, '');
   return source.slice(0, offset) +
     `\n<meta http-equiv="Content-Security-Policy" content="${sceneCSP}">\n` +
     (license ? `<!-- ${license} -->\n` : '') +

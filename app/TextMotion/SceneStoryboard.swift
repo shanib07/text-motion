@@ -21,30 +21,93 @@ struct SceneStoryboard: Codable, Sendable {
     var usesPuppets: Bool { shots.contains { $0.puppetAsset != nil } }
     var requiresComplexMesh: Bool { shots.contains { $0.requiresComplexMesh == true } }
 
-    static func decode(_ answer: String, attachments: [ProjectAttachment]) throws -> Self {
+    struct ValidationError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func decode(_ answer: String, inputs: ProjectInputs) throws -> Self {
         var json = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         if json.hasPrefix("```"), json.hasSuffix("```"), let newline = json.firstIndex(of: "\n") {
             json = String(json[json.index(after: newline)...].dropLast(3))
         }
-        guard let board = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
-              !board.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard json.utf8.count <= 1024 * 1024, let board = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)) else {
+            throw ValidationError(message: "Return one complete storyboard JSON object with the required shot fields.")
+        }
+        guard !board.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (1...20).contains(board.duration), (1...10).contains(board.shots.count) else {
-            throw SceneError.storyboardResponse
+            throw ValidationError(message: "Provide a title, a duration of 1–20 seconds, and 1–10 shots.")
         }
         var previousEnd = 0.0
-        for shot in board.shots {
-            let svg = shot.stillSVG.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard abs(shot.start - previousEnd) < 0.02, shot.start >= 0, shot.end > shot.start,
-                  !shot.composition.isEmpty, !shot.motion.isEmpty, !shot.transition.isEmpty,
-                  svg.hasPrefix("<svg "), svg.hasSuffix("</svg>") else { throw SceneError.storyboardResponse }
-            if let index = shot.puppetAsset {
-                guard attachments.indices.contains(index), attachments[index].hasTransparency,
-                      svg.contains("{{asset:\(index)}}") else { throw SceneError.storyboardResponse }
+        for (index, shot) in board.shots.enumerated() {
+            let label = "Shot \(index + 1)"
+            guard shot.start == previousEnd, shot.end > shot.start, shot.end <= board.duration else {
+                throw ValidationError(message: "\(label) must start at \(previousEnd) seconds and end later within the storyboard duration.")
+            }
+            guard [shot.composition, shot.motion, shot.transition].allSatisfy({
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }) else {
+                throw ValidationError(message: "\(label) needs a composition, movement and transition note.")
+            }
+            let still = SVGStill(assetCount: inputs.attachments.count)
+            guard still.check(shot.stillSVG) else {
+                throw ValidationError(message: "\(label) needs valid 1080×1920 SVG artwork using only inline elements and supplied asset references.")
+            }
+            if let asset = shot.puppetAsset {
+                guard inputs.attachments.indices.contains(asset), inputs.attachments[asset].hasTransparency,
+                      still.assetIndices.contains(asset) else {
+                    throw ValidationError(message: "\(label) must show its referenced transparent puppet asset in the SVG.")
+                }
             }
             previousEnd = shot.end
         }
-        guard abs(previousEnd - board.duration) < 0.02 else { throw SceneError.storyboardResponse }
+        guard previousEnd == board.duration else {
+            throw ValidationError(message: "The last shot must end at the storyboard duration (\(board.duration) seconds).")
+        }
+        if let exactCopy = inputs.exactCopy {
+            let combined = board.shots.map(\.copy).filter { !$0.isEmpty }.joined(separator: "\n")
+            guard combined.utf8.elementsEqual(exactCopy.utf8) else {
+                throw ValidationError(message: "The shot copy must preserve the supplied exact copy, including spaces and line breaks.")
+            }
+        }
         return board
+    }
+
+    private final class SVGStill: NSObject, XMLParserDelegate {
+        let assetCount: Int
+        private(set) var assetIndices: Set<Int> = []
+        private var foundRoot = false
+        private var valid = true
+
+        init(assetCount: Int) { self.assetCount = assetCount }
+
+        func check(_ svg: String) -> Bool {
+            guard !svg.isEmpty, svg.utf8.count <= 16 * 1024, !svg.contains("<!DOCTYPE") else { return false }
+            let parser = XMLParser(data: Data(svg.utf8))
+            parser.delegate = self
+            return parser.parse() && valid && foundRoot
+        }
+
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                    attributes: [String: String]) {
+            if !foundRoot {
+                let box = attributes["viewBox"]?.split { $0.isWhitespace || $0 == "," }.map { Double($0) }
+                valid = name == "svg" && attributes["xmlns"] == "http://www.w3.org/2000/svg" && box == [0, 0, 1080, 1920]
+                foundRoot = true
+            }
+            if ["script", "foreignObject"].contains(name.split(separator: ":").last ?? "") { valid = false }
+            for key in ["href", "xlink:href"] {
+                guard let reference = attributes[key], !reference.hasPrefix("#") else { continue }
+                if name == "image", reference.hasPrefix("{{asset:"), reference.hasSuffix("}}"),
+                   let index = Int(reference.dropFirst(8).dropLast(2)), (0..<assetCount).contains(index),
+                   reference == "{{asset:\(index)}}" {
+                    assetIndices.insert(index)
+                } else {
+                    valid = false
+                }
+            }
+            if !valid { parser.abortParsing() }
+        }
     }
 
     func preview(attachments: [ProjectAttachment]) -> HTMLArtifact {

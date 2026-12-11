@@ -21,6 +21,10 @@
 		A00000000000000000000052 /* GLTFLoader.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000056 /* GLTFLoader.js */; };
 		A00000000000000000000053 /* BufferGeometryUtils.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000057 /* BufferGeometryUtils.js */; };
 		A00000000000000000000058 /* forma-model.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000059 /* forma-model.js */; };
+		A00000000000000000000075 /* HyperFramesSkill in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000070 /* HyperFramesSkill */; };
+		A00000000000000000000076 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000071 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js */; };
+		A00000000000000000000077 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000072 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js */; };
+		A00000000000000000000078 /* ../service/node_modules/gsap/dist/gsap.min.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000073 /* ../service/node_modules/gsap/dist/gsap.min.js */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -53,6 +57,10 @@
 		A00000000000000000000056 /* GLTFLoader.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/examples/jsm/loaders/GLTFLoader.js; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000057 /* BufferGeometryUtils.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000059 /* forma-model.js */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../service/forma-model.js; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000070 /* HyperFramesSkill */ = {isa = PBXFileReference; lastKnownFileType = folder; path = HyperFramesSkill; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000071 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js"; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000072 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js"; sourceTree = SOURCE_ROOT; };
+		A00000000000000000000073 /* ../service/node_modules/gsap/dist/gsap.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = ../service/node_modules/gsap/dist/gsap.min.js; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -119,6 +127,10 @@
 		A00000000000000000000038 /* Scene Resources */ = {
 			isa = PBXGroup;
 			children = (
+				A00000000000000000000070 /* HyperFramesSkill */,
+				A00000000000000000000071 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js */,
+				A00000000000000000000072 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js */,
+				A00000000000000000000073 /* ../service/node_modules/gsap/dist/gsap.min.js */,
 				A00000000000000000000040 /* ../service/prompts/full-scene.md */,
 				A00000000000000000000041 /* ../service/prompts/saas-animation/SKILL.md */,
 				A00000000000000000000042 /* ../service/prompts/saas-animation/style-rules.md */,
@@ -223,6 +235,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A00000000000000000000075 /* HyperFramesSkill in Resources */,
+				A00000000000000000000076 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js in Resources */,
+				A00000000000000000000077 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js in Resources */,
+				A00000000000000000000078 /* ../service/node_modules/gsap/dist/gsap.min.js in Resources */,
 				A00000000000000000000030 /* ../service/prompts/full-scene.md in Resources */,
 				A00000000000000000000031 /* ../service/prompts/saas-animation/SKILL.md in Resources */,
 				A00000000000000000000032 /* ../service/prompts/saas-animation/style-rules.md in Resources */,

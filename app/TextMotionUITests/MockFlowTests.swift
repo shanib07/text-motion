@@ -167,6 +167,10 @@ final class MockFlowTests: XCTestCase {
         try runPhoneScene(provider: "nvidiaKimi", usesForma: true)
     }
 
+    func testPhoneRepairsStoryboardTimingAndGradientError() throws {
+        try runPhoneScene(provider: "nvidiaKimi", checksGradient: true)
+    }
+
     func testPhoneOffersStep5AfterKimiIsUnavailable() throws {
         try runPhoneScene(provider: "nvidiaKimi", expectNVIDIABackup: true)
     }
@@ -218,6 +222,48 @@ final class MockFlowTests: XCTestCase {
         XCTAssertFalse(remove.exists)
         app.buttons["Inspect Request"].tap()
         XCTAssertFalse(request.label.contains(fileName))
+    }
+
+    func testPlaygroundEditsAndResetsSeparateStagePrompts() throws {
+        continueAfterFailure = false
+        let app = try openPlayground(brief: "Editable prompt fixture. Make a five-second product scene.")
+        let panels = app.segmentedControls["Run panel"]
+        let request = app.staticTexts["Request source"]
+        func edit(_ marker: String) {
+            let prompt = app.textViews["Playground system prompt"]
+            XCTAssertTrue(prompt.waitForExistence(timeout: 8), app.debugDescription)
+            prompt.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.04)).tap()
+            prompt.typeText(" \(marker) ")
+            app.buttons["Save Prompt"].tap()
+            waitUntil(request, predicate: "label CONTAINS '\(marker)'", timeout: 8)
+        }
+
+        app.buttons["Inspect Request"].tap()
+        app.buttons["Edit Prompt"].tap()
+        edit("BOARD-PROMPT-EDIT")
+        XCTAssertFalse(request.label.contains("approvedStoryboard"))
+        app.buttons["Send Storyboard"].tap()
+
+        let editAnimation = app.buttons["Edit Animation Request"]
+        XCTAssertTrue(editAnimation.waitForExistence(timeout: 20), app.debugDescription)
+        waitUntil(editAnimation, predicate: "enabled == true", timeout: 15)
+        editAnimation.tap()
+        edit("ANIMATION-PROMPT-EDIT")
+        XCTAssertTrue(request.label.contains("approvedStoryboard"))
+        XCTAssertFalse(request.label.contains("BOARD-PROMPT-EDIT"))
+        app.buttons["Approve & Send Animation"].tap()
+
+        let ready = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Ready to preview")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 25), app.debugDescription)
+        panels.buttons["Request"].tap()
+        XCTAssertTrue(request.label.contains("ANIMATION-PROMPT-EDIT"))
+        app.buttons["Edit Prompt"].tap()
+        app.buttons["Reset to Default"].tap()
+        app.buttons["Save Prompt"].tap()
+        waitUntil(request, predicate: "label CONTAINS 'approvedStoryboard'", timeout: 8)
+        XCTAssertFalse(request.label.contains("ANIMATION-PROMPT-EDIT"))
+        app.buttons["Rebuild Animation"].tap()
+        XCTAssertTrue(ready.waitForExistence(timeout: 25), app.debugDescription)
     }
 
     func testPlaygroundShowsLiveKimiAnswerAndCopiesRawHTML() throws {
@@ -405,13 +451,105 @@ final class MockFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Finish reason · length"].exists)
     }
 
-    private func openPlayground(brief text: String) throws -> XCUIApplication {
+    func testHyperMotionGeneratesAndPlaysOnIPhone() throws {
+        let app = try openPlayground(brief: "HyperMotion verbatim fixture \(UUID().uuidString.prefix(6))", provider: "xkiroQwen")
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        let exactCopy = app.textViews["Playground exact copy"]
+        exactCopy.tap()
+        exactCopy.typeText("Café  Motion\nMake it clear.")
+        app.buttons["Done"].tap()
+        XCTAssertEqual(exactCopy.value as? String, "Café  Motion\nMake it clear.")
+
+        app.buttons["Inspect Request"].tap()
+        let request = app.staticTexts["Request source"]
+        XCTAssertTrue(request.waitForExistence(timeout: 10))
+        XCTAssertTrue(request.label.contains("skills/hyperframes/SKILL.md"))
+        XCTAssertFalse(request.label.contains("approvedStoryboard"))
+        app.buttons["Generate HyperMotion"].tap()
+
+        let play = app.webViews.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Request token usage"].label.contains("16,800 total"))
+        play.tap()
+        let pause = app.webViews.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        app.segmentedControls["Run panel"].buttons["HTML"].tap()
+        XCTAssertTrue(app.buttons["Copy HTML"].exists)
+    }
+
+    func testHyperMotionRepairsBadCompositionAndRuntimeError() throws {
+        for issue in ["bad root", "runtime error"] {
+            let app = try openPlayground(brief: "HyperMotion \(issue) fixture \(UUID().uuidString.prefix(6))", provider: "qwen")
+            app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+            app.buttons["Generate HyperMotion"].tap()
+            let repair = app.buttons["Repair & Retry"]
+            XCTAssertTrue(repair.waitForExistence(timeout: 30), app.debugDescription)
+            let diagnostic = app.staticTexts["Playground error"].label
+            if issue == "bad root" {
+                XCTAssertTrue(diagnostic.contains("1080 × 1920 HyperFrames root"), diagnostic)
+            } else {
+                XCTAssertTrue(diagnostic.contains("fixture motion failed") || diagnostic.contains("A composition script failed"), diagnostic)
+            }
+            repair.tap()
+            XCTAssertTrue(app.webViews.buttons["Play"].waitForExistence(timeout: 35), app.debugDescription)
+            XCTAssertTrue(app.staticTexts["Generation token total"].label.contains("2 requests"))
+            app.terminate()
+        }
+    }
+
+    func testHyperMotionCancellationKeepsTheInput() throws {
+        let app = try openPlayground(brief: "HyperMotion cancel fixture", provider: "xkiroQwen")
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        app.buttons["Generate HyperMotion"].tap()
+        let cancel = app.buttons["Cancel Request"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        waitUntil(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Cancelled")).firstMatch,
+                  predicate: "exists == true", timeout: 10)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        app.segmentedControls["Run panel"].buttons["Input"].tap()
+        XCTAssertEqual(app.textViews["Playground brief"].value as? String, "HyperMotion cancel fixture")
+    }
+
+    func testHyperMotionUsesOrderedReferenceImages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TEXT_MOTION_HYPERMOTION_IMAGE_TEST"] == "1",
+                          "Stage hyper-motion-first.png and hyper-motion-second.png in the simulator's local Downloads.")
+        let app = try openPlayground(brief: "HyperMotion ordered images fixture \(UUID().uuidString.prefix(6))", provider: "xkiroQwen")
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        for name in ["hyper-motion-first", "hyper-motion-second"] {
+            let attach = app.buttons["Attach Images"]
+            if !attach.isHittable { app.swipeUp() }
+            attach.tap()
+            let browse = app.buttons["Browse"].firstMatch
+            if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let onMyPhone = app.buttons["On My iPhone"].firstMatch
+            if onMyPhone.exists { onMyPhone.tap() }
+            let downloads = app.cells.containing(.staticText, identifier: "Downloads").firstMatch
+            if downloads.exists { downloads.tap() }
+            let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+            file.tap()
+            app.buttons["Open"].tap()
+            XCTAssertTrue(app.buttons["Remove \(name).png"].waitForExistence(timeout: 10))
+        }
+        let generate = app.buttons["Generate HyperMotion"]
+        if !generate.isHittable { app.swipeUp() }
+        generate.tap()
+        XCTAssertTrue(app.webViews.buttons["Play"].waitForExistence(timeout: 35), app.debugDescription)
+        XCTAssertTrue(app.webViews.images["HyperMotion reference 1"].exists)
+        XCTAssertTrue(app.webViews.images["HyperMotion reference 2"].exists)
+    }
+
+    private func openPlayground(brief text: String, provider: String = "nvidiaKimi") throws -> XCUIApplication {
         guard let port = ProcessInfo.processInfo.environment["TEXT_MOTION_PLAYGROUND_TEST_PORT"] else {
             throw XCTSkip("Run against service/test/fixtures/playground.mjs.")
         }
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-TextMotionSceneProvider", "nvidiaKimi"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-TextMotionSceneProvider", provider,
+                               "-TextMotionSceneWorkspace", "ws-text-motion"]
         app.launchEnvironment["TEXT_MOTION_SCENE_TEST_PORT"] = port
         app.launchEnvironment["TEXT_MOTION_SCENE_FIXTURE_KEY"] = "1"
         app.launch()
@@ -424,7 +562,8 @@ final class MockFlowTests: XCTestCase {
         return app
     }
 
-    private func runPhoneScene(provider model: String, expectNVIDIABackup: Bool = false, usesForma: Bool = false) throws {
+    private func runPhoneScene(provider model: String, expectNVIDIABackup: Bool = false,
+                               usesForma: Bool = false, checksGradient: Bool = false) throws {
         guard let port = ProcessInfo.processInfo.environment["TEXT_MOTION_SCENE_TEST_PORT"] else {
             throw XCTSkip("Run against the local scene API fixture.")
         }
@@ -452,6 +591,7 @@ final class MockFlowTests: XCTestCase {
         var briefText = expectNVIDIABackup ? "A five-second product scene showing five finishes, backup test."
             : "A five-second product scene showing five finishes."
         if usesForma { briefText = "Forma flange test. Animate a machined 3D flange with a through-hole." }
+        if checksGradient { briefText += " gradient check." }
         if model == "qwen" { briefText += " Qwen4 test." }
         if model == "xkiroQwen" { briefText += " Xkiro test." }
         brief.typeText(briefText)
@@ -506,6 +646,13 @@ final class MockFlowTests: XCTestCase {
         create.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
         let playback = app.buttons["Scene playback"]
+        if checksGradient {
+            let retry = app.buttons["Retry Storyboard"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertTrue(app.staticTexts["Playground error"].label.contains("Shot 1 must start at 0.0 seconds"))
+            XCTAssertFalse(app.buttons["Approve & Build"].exists)
+            retry.tap()
+        }
         if expectNVIDIABackup {
             let backup = app.buttons["Try Storyboard with Step 5"]
             let panels = app.segmentedControls["Run panel"]
@@ -520,10 +667,12 @@ final class MockFlowTests: XCTestCase {
         XCTAssertFalse(playback.exists)
         waitUntil(approve, predicate: "enabled == true", timeout: 15)
         approve.tap()
-        if usesForma {
+        if usesForma || checksGradient {
             let retry = app.buttons["Retry Build"]
             XCTAssertTrue(retry.waitForExistence(timeout: 30), app.debugDescription)
-            XCTAssertTrue(app.staticTexts["Playground error"].label.contains("missing the Forma program block"))
+            let diagnostic = usesForma ? "missing the Forma program block" : "renderAt(2.500s)"
+            XCTAssertTrue(app.staticTexts["Playground error"].label.contains(diagnostic))
+            XCTAssertFalse(app.buttons["Share HTML"].exists)
             retry.tap()
         }
         XCTAssertTrue(playback.waitForExistence(timeout: 60), app.debugDescription)

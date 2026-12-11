@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HyperMotion playback fixture</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    #launch { position: relative; width: 1080px; height: 1920px; background: #122036; color: #f7fbff; }
+    #headline { position: absolute; top: 810px; left: 55px; width: 840px; margin: 0; text-align: center;
+      white-space: pre-wrap; font: 700 82px/1.05 Arial, sans-serif; }
+    #accent { position: absolute; top: 700px; left: 225px; width: 90px; height: 90px; border-radius: 50%; background: #6cf0c2; }
+  </style>
+</head>
+<body>
+  <main id="launch" data-composition-id="launch" data-start="0" data-duration="5" data-width="1080" data-height="1920">
+    <h1 id="headline">Café  Motion
+Make it clear.</h1>
+    <div id="accent" aria-hidden="true"></div>
+  </main>
+  <script>
+    const timeline = gsap.timeline({ paused: true });
+    timeline.fromTo("#accent", { x: 0 }, { x: 520, duration: 4.5, ease: "power2.inOut" }, 0);
+    window.__timelines = window.__timelines || {};
+    window.__timelines.launch = timeline;
+  </script>
+</body>
+</html>

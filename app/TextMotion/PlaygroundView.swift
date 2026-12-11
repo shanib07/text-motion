@@ -11,6 +11,7 @@ struct PlaygroundView: View {
 
     @State private var workflow = SceneWorkflow()
     @State private var provider: SceneProvider
+    @State private var hyperMotionProvider: SceneProvider
     @State private var brief: String
     @State private var exactCopy: String
     @State private var images: ProjectImages
@@ -20,14 +21,19 @@ struct PlaygroundView: View {
     @State private var boardFailed = false
     @State private var reloadBoard = 0
     @State private var showingNotes = false
+    @State private var promptDraft: PromptDraft?
+    @State private var promptError: String?
     @State private var pasted = PastedHTMLPreview()
     @State private var audio = SceneAudioExport()
+    @State private var hyperMotionPreviewError: String?
     @FocusState private var editing: Bool
     private let mode: Mode
     private let workspace: String
 
     init(project: ProjectModel, mode: Mode = .playground) {
         _provider = State(initialValue: project.usesSceneAPI ? project.sceneProvider : .nvidiaKimi)
+        _hyperMotionProvider = State(initialValue: project.sceneProvider.supportsHyperMotion ? project.sceneProvider :
+            (SceneCredentials.key(for: .xkiroQwen) != nil && !SceneAPI.isWorkspace(project.sceneWorkspace) ? .xkiroQwen : .qwen))
         _brief = State(initialValue: project.brief)
         _exactCopy = State(initialValue: project.exactCopy)
         _images = State(initialValue: ProjectImages(attachments: project.images.attachments))
@@ -42,6 +48,8 @@ struct PlaygroundView: View {
             (mode == .playground ? [.input] : []) + [.board, .request, .answer, .reasoning, .raw]
         case .animation:
             [.request, .answer, .reasoning, .raw, .html, .preview]
+        case .hyperMotion:
+            [.input, .request, .answer, .reasoning, .raw, .html, .preview]
         }
     }
 
@@ -53,7 +61,9 @@ struct PlaygroundView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("Generation step", selection: Binding(get: { stage }, set: select)) {
-                ForEach(SceneStage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(mode == .playground ? SceneStage.allCases : [.storyboard, .animation], id: \.self) {
+                    Text($0.rawValue).tag($0)
+                }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("Generation step")
@@ -122,6 +132,10 @@ struct PlaygroundView: View {
                 if mode == .create && stage == .animation && tab == .answer { tab = .preview }
             }
         }
+        .onChange(of: workflow.hyperMotionPage?.id) { _, id in
+            hyperMotionPreviewError = nil
+            if id != nil && stage == .hyperMotion { tab = .preview }
+        }
         .sheet(isPresented: $showingNotes) {
             RevisionNotesView { notes in
                 guard let displayedBoardID else { return }
@@ -130,11 +144,23 @@ struct PlaygroundView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(item: $promptDraft) { draft in
+            PlaygroundPromptEditor(draft: draft) { prompt in
+                try workflow.savePrompt(prompt, for: draft.stage)
+            }
+        }
+        .alert("Request could not be prepared", isPresented: Binding(
+            get: { promptError != nil }, set: { if !$0 { promptError = nil } }
+        )) {
+            Button("OK") { promptError = nil }
+        } message: {
+            Text(promptError ?? "")
+        }
         .onDisappear(perform: workflow.cancel)
     }
 
     private func tokenUsage(for run: SceneRun) -> some View {
-        let totals = workflow.tokenTotals
+        let totals = workflow.tokenTotals(for: stage)
         return VStack(alignment: .leading, spacing: 3) {
             if let usage = run.usage {
                 let summary = [usage.input.map { "\($0.formatted()) input" },
@@ -174,24 +200,41 @@ struct PlaygroundView: View {
     private func select(_ step: SceneStage) {
         editing = false
         pasted.isEditing = false
+        let enteringHyperMotion = step == .hyperMotion && stage != .hyperMotion
         stage = step
-        if !tabs.contains(tab) { tab = step == .storyboard ? .board : .preview }
+        if enteringHyperMotion {
+            tab = workflow.hyperMotionPage == nil ? .input : .preview
+        } else if !tabs.contains(tab) {
+            tab = step == .storyboard ? .board : .preview
+        }
     }
 
     private var inputPanel: some View {
         Group {
-            Picker("Model", selection: $provider) {
-                ForEach(SceneProvider.allCases.filter { $0 != .pairedMac }) { Text($0.name).tag($0) }
+            if stage == .hyperMotion {
+                Picker("Model", selection: $hyperMotionProvider) {
+                    ForEach(SceneProvider.allCases.filter(\.supportsHyperMotion)) { Text($0.name).tag($0) }
+                }
+            } else {
+                Picker("Model", selection: $provider) {
+                    ForEach(SceneProvider.allCases.filter { $0 != .pairedMac }) { Text($0.name).tag($0) }
+                }
             }
             Text("Creative brief").font(.headline)
             editor("Playground brief", value: $brief, height: 128)
             Text("Exact on-screen copy").font(.headline)
             editor("Playground exact copy", value: $exactCopy, height: 80)
             ProjectImagesView(images: images) { editing = false }
-            Button("Inspect Request") { startStoryboard(send: false) }
+            Button("Inspect Request") {
+                if stage == .hyperMotion { startHyperMotion(send: false) }
+                else { startStoryboard(send: false) }
+            }
                 .buttonStyle(MotionButtonStyle(primary: false))
                 .disabled(images.isImporting)
-            Button("Create Storyboard") { startStoryboard(send: true) }
+            Button(stage == .hyperMotion ? "Generate HyperMotion" : "Create Storyboard") {
+                if stage == .hyperMotion { startHyperMotion(send: true) }
+                else { startStoryboard(send: true) }
+            }
                 .buttonStyle(MotionButtonStyle())
                 .disabled(images.isImporting || brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -235,6 +278,15 @@ struct PlaygroundView: View {
                 if boardFailed {
                     Button("Reload Storyboard") { reloadBoard += 1 }
                 }
+                if let failure = workflow.storyboardRun?.error {
+                    Text(failure).font(.footnote).foregroundStyle(.orange)
+                    Button("Retry Revision") { retryStoryboard() }
+                        .disabled(workflow.isBusy)
+                    if workflow.storyboardRun?.offersBackup == true {
+                        Button("Retry Revision with Step 5") { retryStoryboard(useBackup: true) }
+                            .disabled(workflow.isBusy)
+                    }
+                }
                 if let failure = workflow.animationRun?.error {
                     Text(failure).font(.footnote).foregroundStyle(.orange)
                 }
@@ -254,6 +306,14 @@ struct PlaygroundView: View {
                     Button("Request Changes") { showingNotes = true }
                         .buttonStyle(MotionButtonStyle(primary: false))
                         .disabled(!canReview)
+                }
+                if mode == .playground {
+                    Button("Edit Animation Request") {
+                        select(.animation)
+                        tab = .request
+                        editPrompt()
+                    }
+                    .disabled(!canReview)
                 }
             }
         } else {
@@ -297,12 +357,22 @@ struct PlaygroundView: View {
                     Text(error).foregroundStyle(.orange).textSelection(.enabled)
                         .accessibilityIdentifier("Playground error")
                 }
-                if stage == .animation, run.buildRepair != nil {
+                if stage == .hyperMotion, tab != .request, run.hyperMotionRepair != nil {
+                    Button("Repair & Retry") {
+                        workflow.sendHyperMotionRequest(repair: true)
+                        tab = .answer
+                    }
+                    .disabled(workflow.isBusy)
+                } else if stage == .animation, tab != .request || mode == .create, run.buildRepair != nil {
                     Button("Retry Build") {
                         workflow.retryBuild()
                         tab = .answer
                     }
                     .disabled(workflow.isBusy)
+                } else if stage == .storyboard, tab != .board, (tab != .request || mode == .create),
+                          run.storyboardRepair != nil {
+                    Button(workflow.boardPreview == nil ? "Retry Storyboard" : "Retry Revision") { retryStoryboard() }
+                        .disabled(workflow.isBusy)
                 }
             }
             .font(.footnote)
@@ -316,8 +386,7 @@ struct PlaygroundView: View {
         case .input, .board, .preview:
             EmptyView()
         case .request:
-            PlaygroundText(title: "Request", content: run?.request ?? "", copyLabel: "Copy Request",
-                           emptyMessage: stage == .storyboard ? "Inspect or create a storyboard." : "Approve the storyboard to send the animation request.")
+            requestPanel
         case .answer:
             PlaygroundText(title: "Model answer", content: run?.answer ?? "", copyLabel: "Copy Answer",
                            emptyMessage: "No answer content received.", live: live)
@@ -328,7 +397,7 @@ struct PlaygroundView: View {
             PlaygroundText(title: "Provider response", content: run?.wire ?? "", copyLabel: "Copy Response",
                            emptyMessage: "No response body received.", live: live)
         case .html:
-            if workflow.scene != nil {
+            if stage == .hyperMotion ? workflow.hyperMotionPage != nil : workflow.scene != nil {
                 Button("Preview HTML", systemImage: "play.rectangle") {
                     pasted.closePreview()
                     tab = .preview
@@ -336,12 +405,87 @@ struct PlaygroundView: View {
                 .buttonStyle(MotionButtonStyle(primary: false))
             }
             PlaygroundText(title: "Raw HTML", content: run?.html ?? "", copyLabel: "Copy HTML",
-                           emptyMessage: "Complete HTML appears here after the animation response.")
+                           emptyMessage: "Complete HTML appears here after generation.")
+        }
+    }
+
+    private var requestPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if stage == .hyperMotion, let run {
+                Button(run.hyperMotionRepair == nil ? "Generate HyperMotion" : "Repair & Retry") {
+                    workflow.sendHyperMotionRequest(repair: run.hyperMotionRepair != nil)
+                    tab = .answer
+                }
+                .disabled(workflow.isBusy)
+            } else if mode == .playground && stage != .hyperMotion {
+                HStack {
+                    Button("Edit Prompt", systemImage: "pencil", action: editPrompt)
+                        .disabled(workflow.isBusy || images.isImporting || (stage == .animation && !canReview))
+                    Spacer()
+                    if stage == .storyboard, run != nil {
+                        Button("Send Storyboard") { retryStoryboard() }
+                            .disabled(workflow.isBusy)
+                    } else if stage == .animation, canReview {
+                        Button(animationSendLabel) { approve() }
+                    }
+                }
+                .font(.subheadline)
+            }
+            let draft = workflow.draftRequests[stage]
+            if draft != nil { Text("Draft request").font(.caption).foregroundStyle(.secondary) }
+            PlaygroundText(title: "Request", content: draft ?? run?.request ?? "", copyLabel: "Copy Request",
+                           emptyMessage: emptyRequestMessage)
+        }
+    }
+
+    private var emptyRequestMessage: String {
+        switch stage {
+        case .storyboard: "Inspect or create a storyboard."
+        case .animation: "Approve the storyboard to send the animation request."
+        case .hyperMotion: "Inspect or generate a HyperMotion composition from Input."
+        }
+    }
+
+    private var animationSendLabel: String {
+        if run?.buildRepair != nil { return "Retry Build" }
+        return workflow.scene == nil ? "Approve & Send Animation" : "Rebuild Animation"
+    }
+
+    private func editPrompt() {
+        if stage == .storyboard, workflow.storyboardRun == nil {
+            startStoryboard(send: false)
+        }
+        do {
+            if let selection = try workflow.editPrompt(for: stage) {
+                promptDraft = PromptDraft(stage: stage, text: selection.prompt, bundled: selection.bundled)
+            }
+        } catch {
+            promptError = error.localizedDescription
         }
     }
 
     @ViewBuilder private var previewPanel: some View {
-        if mode == .playground || workflow.scene != nil {
+        if stage == .hyperMotion {
+            if let page = workflow.hyperMotionPage {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let hyperMotionPreviewError {
+                        Text(hyperMotionPreviewError).font(.footnote).foregroundStyle(.orange)
+                    }
+                    HyperMotionWebView(page: page) { result in
+                        guard workflow.hyperMotionPage?.id == page.id else { return }
+                        if case .failure(let error) = result { hyperMotionPreviewError = error.localizedDescription }
+                    }
+                    .id(page.id)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    runStatus
+                    Text("Generate HyperMotion to preview the composition.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+        } else if mode == .playground || workflow.scene != nil {
             PlaygroundPreview(scene: workflow.scene, audio: mode == .playground ? audio : nil,
                               fallbackSoundEvents: workflow.storyboardSoundEvents, pasted: pasted)
         } else {
@@ -354,6 +498,14 @@ struct PlaygroundView: View {
         }
     }
 
+    private func startHyperMotion(send: Bool) {
+        guard !images.isImporting else { return }
+        editing = false
+        tab = send ? .answer : .request
+        let inputs = ProjectInputs(brief: brief, exactCopy: exactCopy.isEmpty ? nil : exactCopy, attachments: images.attachments)
+        workflow.hyperMotion(inputs: inputs, provider: hyperMotionProvider, workspace: workspace, send: send)
+    }
+
     private func startStoryboard(send: Bool) {
         guard !images.isImporting else { return }
         editing = false
@@ -364,7 +516,7 @@ struct PlaygroundView: View {
     }
 
     private func retryStoryboard(useBackup: Bool = false) {
-        workflow.retryStoryboard(useBackup: useBackup)
+        workflow.sendStoryboardRequest(useBackup: useBackup)
         tab = .answer
     }
 
@@ -373,6 +525,71 @@ struct PlaygroundView: View {
         workflow.approve(displayedID: displayedBoardID, useBackup: useBackup)
         stage = .animation
         tab = .answer
+    }
+}
+
+private struct PromptDraft: Identifiable {
+    let stage: SceneStage
+    let text: String
+    let bundled: String
+    var id: SceneStage { stage }
+}
+
+private struct PlaygroundPromptEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let draft: PromptDraft
+    let onSave: (String?) throws -> Void
+    @State private var text: String
+    @State private var error: String?
+
+    init(draft: PromptDraft, onSave: @escaping (String?) throws -> Void) {
+        self.draft = draft
+        self.onSave = onSave
+        _text = State(initialValue: draft.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(draft.stage == .storyboard
+                     ? "The app adds your brief, exact copy and attachments."
+                     : "The app adds your brief, attachments and approved storyboard.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $text)
+                    .font(.system(.body, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(MotionTheme.panel, in: .rect(cornerRadius: 12))
+                    .accessibilityLabel("System prompt")
+                    .accessibilityIdentifier("Playground system prompt")
+                Button("Reset to Default") { text = draft.bundled }
+                    .disabled(text == draft.bundled)
+                if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            }
+            .padding()
+            .background(MotionTheme.background.ignoresSafeArea())
+            .navigationTitle("\(draft.stage.rawValue) Prompt")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: dismiss.callAsFunction) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save Prompt") { save() }
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            try onSave(text == draft.bundled ? nil : text)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 

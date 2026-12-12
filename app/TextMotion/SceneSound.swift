@@ -126,30 +126,37 @@ enum SceneSound {
         }
 
         func wav() -> Data {
-            let bytes = UInt32(samples.count * MemoryLayout<Int16>.size)
             let peak = samples.reduce(Float.zero) { max($0, abs($1)) }
             let gain = min(2, 0.79 / max(peak, 0.001))
-            var data = Data(capacity: 44 + Int(bytes))
-            data.append(contentsOf: "RIFF".utf8)
-            data.appendLittleEndian(bytes + 36)
-            data.append(contentsOf: "WAVEfmt ".utf8)
-            data.appendLittleEndian(UInt32(16)) // PCM format chunk size
-            data.appendLittleEndian(UInt16(1))  // PCM format
-            data.appendLittleEndian(UInt16(1))  // mono
-            data.appendLittleEndian(UInt32(sampleRate))
-            data.appendLittleEndian(UInt32(sampleRate * 2))
-            data.appendLittleEndian(UInt16(2))  // bytes per frame
-            data.appendLittleEndian(UInt16(16)) // bits per sample
-            data.append(contentsOf: "data".utf8)
-            data.appendLittleEndian(bytes)
             let fadeFrames = sampleRate / 100
             let pcm = samples.enumerated().map { index, sample in
                 let endFade = min(1, Float(samples.count - index - 1) / Float(fadeFrames))
                 return Int16((sample * gain * endFade * Float(Int16.max)).rounded()).littleEndian
             }
-            pcm.withUnsafeBytes { data.append(contentsOf: $0) }
-            return data
+            return pcm.withUnsafeBytes { PCM16Wave.wrap($0, sampleRate: UInt32(sampleRate), channels: 1) }
         }
+    }
+}
+
+enum PCM16Wave {
+    static func wrap(_ samples: UnsafeRawBufferPointer, sampleRate: UInt32, channels: UInt16) -> Data {
+        let bytes = UInt32(samples.count)
+        let frameBytes = channels * 2
+        var data = Data(capacity: 44 + samples.count)
+        data.append(contentsOf: "RIFF".utf8)
+        data.appendLittleEndian(bytes + 36)
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        data.appendLittleEndian(UInt32(16)) // PCM format chunk size
+        data.appendLittleEndian(UInt16(1))  // PCM format
+        data.appendLittleEndian(channels)
+        data.appendLittleEndian(sampleRate)
+        data.appendLittleEndian(sampleRate * UInt32(frameBytes))
+        data.appendLittleEndian(frameBytes)
+        data.appendLittleEndian(UInt16(16)) // bits per sample
+        data.append(contentsOf: "data".utf8)
+        data.appendLittleEndian(bytes)
+        data.append(contentsOf: samples)
+        return data
     }
 }
 

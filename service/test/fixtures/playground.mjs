@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { formaScene } from './forma-scene.mjs';
@@ -40,6 +41,48 @@ const skillPaths = ['SKILL.md', ...readdirSync(new URL('references/', skillRoot)
 const skillSections = skillPaths.map(path =>
   `----- skills/hyperframes/${path} -----\n${readFileSync(new URL(path, skillRoot), 'utf8')}`);
 const hyperMotionRequests = new Map();
+const voiceForFixture = '6WwXjDDEMyNmFG95zycZ';
+const voiceFixtureKey = 'text-motion-elevenlabs-fixture';
+const firstVoiceLine = 'यह उत्पाद गति में है।';
+const shorterVoiceLine = 'देखिए, यह चलता है।';
+const secondVoiceLine = 'अब नया रंग देखिए।';
+const cartesiaVoice = 'db6b0ed5-d5d3-463d-ae85-518a07d3c2b4';
+const cartesiaFixtureKey = 'Bearer text-motion-cartesia-fixture';
+const cartesiaLines = ['Take a breath.', 'Ready to focus.'];
+const cartesiaFitLines = ['An international transaction begins.', 'Routed instantly across borders.'];
+const budgetLines = ['Plants use sunlight.', 'Water and carbon dioxide become sugar.', 'Oxygen is released.'];
+const denseBudgetLines = [
+  ['Photosynthesis.', 0.3, 1.0],
+  ['Plants capture light energy from the sun.', 1.2, 3.0],
+  ['They take in carbon dioxide and water.', 3.3, 4.8],
+  ['Inside the chloroplast, the magic happens.', 5.0, 6.6],
+  ['Oxygen is released into the air.', 6.9, 8.1],
+  ['And glucose is formed to feed the plant.', 8.4, 9.8],
+];
+const generatedSpeech = new Map();
+
+function fixtureSpeech(frequency, lead, length) {
+  const key = `${frequency}:${lead}:${length}`;
+  if (!generatedSpeech.has(key)) {
+    const audio = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+      `sine=frequency=${frequency}:sample_rate=24000:duration=${length}`,
+      '-af', `adelay=${Math.round(lead * 1000)},apad=pad_dur=0.18`, '-c:a', 'pcm_s16le',
+      '-f', 's16le', 'pipe:1']);
+    generatedSpeech.set(key, audio);
+  }
+  return generatedSpeech.get(key);
+}
+
+function answerJSON(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  return res.end(JSON.stringify(data));
+}
+
+function answerStream(res, data) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(data) }, finish_reason: 'stop' }] })}\n\n`);
+  return res.end('data: [DONE]\n\n');
+}
 
 function hyperMotionResponse(body, inputs, res) {
   assert.ok(['qwen4-max', 'qwen/qwen3.8-max:free'].includes(body.model));
@@ -57,6 +100,12 @@ function hyperMotionResponse(body, inputs, res) {
   const originalMessage = { ...original, images: body.messages[1].content.slice(1) };
   if (inputs.brief.includes('verbatim')) assert.equal(inputs.exactCopy, 'Café  Motion\nMake it clear.');
   let answer = hyperMotionHTML;
+  if (inputs.brief.includes('voiceover budget fixture')) {
+    answer = answer.replace('data-duration="5"', 'data-duration="10"')
+      .replace('data-duration="4.4"', 'data-duration="9.4"')
+      .replace('{"time":3.6,"label":"Final reveal"}',
+        '{"time":3.3,"label":"Water and carbon dioxide"},{"time":7.65,"label":"Oxygen release"}');
+  }
   if (inputs.brief.includes('ordered images')) {
     assert.deepEqual(inputs.assets.map(asset => asset.name), ['hyper-motion-first.png', 'hyper-motion-second.png']);
     assert.notEqual(originalMessage.images[0].image_url.url, originalMessage.images[1].image_url.url);
@@ -92,16 +141,165 @@ function hyperMotionResponse(body, inputs, res) {
 }
 
 createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/v2/voices') {
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers['xi-api-key'], voiceFixtureKey);
+    return answerJSON(res, 401, { detail: { status: 'missing_permissions' } });
+  }
+  if (url.pathname === '/voices') {
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers.authorization, cartesiaFixtureKey);
+    assert.equal(req.headers['cartesia-version'], '2026-08-14');
+    return answerJSON(res, 200, { data: [{
+      id: cartesiaVoice, name: 'Fixture Narrator', language: 'en', gender: 'feminine',
+      tagline: 'Calm product narration', accents: [{ accent: 'american', locale: 'en-US' }],
+    }], has_more: false, next_page: null });
+  }
   assert.equal(req.method, 'POST');
-  assert.equal(req.url, '/chat/completions');
-  assert.equal(req.headers.authorization, 'Bearer sk-text-motion-ui-fixture');
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks));
+  if (url.pathname === '/tts/sse') {
+    assert.equal(req.headers.authorization, cartesiaFixtureKey);
+    assert.equal(req.headers['cartesia-version'], '2026-08-14');
+    assert.equal(body.model_id, 'sonic-3.6');
+    assert.equal(body.voice, cartesiaVoice);
+    assert.equal(body.language, 'en');
+    assert.equal(body.generation_config.emotion, 'calm');
+    assert.equal(body.add_timestamps, true);
+    assert.deepEqual(body.output_format, { container: 'raw', encoding: 'pcm_s16le', sample_rate: 24000 });
+    const fitting = cartesiaFitLines.includes(body.transcript);
+    const budgeted = budgetLines.includes(body.transcript);
+    const index = (budgeted ? budgetLines : fitting ? cartesiaFitLines : cartesiaLines).indexOf(body.transcript);
+    assert.ok(index >= 0, 'Send each requested phrase as its own line');
+    const lead = index ? 0.34 : 0.26;
+    const length = budgeted ? [0.95, 2.2, 1.0][index] : fitting ? (index ? 0.90 : 2.60) : (index ? 0.50 : 1.08);
+    const pcm = fixtureSpeech([610, 890, 1100][index], lead, length);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const event = value => res.write('data: ' + JSON.stringify(value) + '\r\n\r\n');
+    const words = body.transcript.split(' ');
+    const step = length / words.length;
+    event({ type: 'chunk', data: pcm.subarray(0, 4800).toString('base64') });
+    for (const [position, word] of words.entries()) {
+      event({ type: 'timestamps', word_timestamps: {
+        words: [word], start: [lead + position * step], end: [lead + (position + 1) * step],
+      } });
+    }
+    event({ type: 'chunk', data: pcm.subarray(4800).toString('base64') });
+    event({ type: 'done' });
+    return res.end();
+  }
+  if (url.pathname === `/v1/text-to-speech/${voiceForFixture}/with-timestamps`) {
+    assert.equal(req.headers['xi-api-key'], voiceFixtureKey);
+    assert.equal(url.searchParams.get('output_format'), 'pcm_24000');
+    assert.equal(body.language_code, 'hi');
+    assert.equal(body.model_id, 'eleven_v4');
+    const line = body.text.slice(body.text.indexOf(']') + 2);
+    const long = line === firstVoiceLine;
+    const second = line === secondVoiceLine;
+    if (second) {
+      assert.equal(body.text, '[bright and upbeat] ' + secondVoiceLine);
+      assert.equal(body.previous_text, shorterVoiceLine);
+    } else {
+      assert.ok(long || line === shorterVoiceLine);
+      assert.equal(body.text, '[warm and conversational] ' + line);
+      assert.equal(body.next_text, secondVoiceLine);
+    }
+    const characters = Array.from(body.text);
+    const tagCount = characters.indexOf(']') + 2;
+    const lead = second ? 0.34 : 0.26;
+    const length = long ? 3.0 : second ? 0.50 : 0.41;
+    const ends = characters.map((_, index) => index < tagCount ? 0.01 :
+      lead + length * (index - tagCount + 1) / (characters.length - tagCount));
+    return answerJSON(res, 200, {
+      audio_base64: fixtureSpeech(second ? 890 : 610, lead, length).toString('base64'),
+      alignment: {
+        characters,
+        character_start_times_seconds: characters.map((_, index) => index === tagCount ? lead : ends[index - 1] ?? 0),
+        character_end_times_seconds: ends,
+      },
+    });
+  }
+  assert.equal(req.url, '/chat/completions');
+  assert.equal(req.headers.authorization, 'Bearer sk-text-motion-ui-fixture');
   const inputs = JSON.parse(body.messages[1].content[0].text);
   const streams = ['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview', 'qwen4-max', 'qwen/qwen3.8-max:free'].includes(body.model);
   assert.equal(req.headers.accept, streams ? 'text/event-stream' : 'application/json');
   if (body.messages[0].content.startsWith('You are HyperMotion')) return hyperMotionResponse(body, inputs, res);
+  if (body.messages[0].content.startsWith('Plan narration')) {
+    assert.ok(!inputs.brief.includes('effects-only voiceover fixture'), 'Effects generation never requests a script');
+    assert.match(body.messages[0].content, /user explicitly asked to generate a voiceover/);
+    assert.match(body.messages[0].content, /overrides earlier silence/);
+    const budgetTest = inputs.brief.includes('voiceover budget fixture');
+    assert.equal(inputs.duration, budgetTest ? 10 : 5);
+    assert.equal(inputs.speechBudget.speakingSeconds, budgetTest ? 8 : 4);
+    assert.ok(inputs.onScreenCopy.some(line => line.includes('Café')));
+    assert.ok(inputs.timedCopy.some(clip => clip.text.includes('Café') && clip.start === 0.6));
+    if (budgetTest) {
+      assert.equal(inputs.speechBudget.suggestedLineCount, 3);
+      assert.ok(inputs.cues.some(cue => cue.time === 7.65));
+      const retry = body.messages[0].content.includes('This is a retry');
+      if (retry) {
+        assert.ok(inputs.fitFeedback.some(item => item.includes('full script')));
+        assert.ok(inputs.fitFeedback.some(item => item.includes('Line 3')));
+      }
+      const lines = retry
+        ? [[budgetLines[0], 0.65, 2.05], [budgetLines[1], 3.3, 6.3], [budgetLines[2], 7.65, 9.2]]
+        : denseBudgetLines;
+      return answerStream(res, { voiceover: { language: 'en', voiceID: cartesiaVoice,
+        lines: lines.map(([text, start, end]) => ({ text, start, end, delivery: 'calm', verbatim: false })),
+      } });
+    }
+    if (inputs.brief.includes('Cartesia timed fixture')) {
+      assert.ok(inputs.voices.some(voice => voice.voice_id === cartesiaVoice));
+      assert.deepEqual(inputs.requestedLines.map(({text, start, end}) => [text, start, end]),
+        [[cartesiaLines[0], 0.65, 1.55], [cartesiaLines[1], 3.55, 4.68]]);
+      return answerStream(res, { voiceover: {
+        language: 'en', voiceID: cartesiaVoice,
+        lines: [{ text: cartesiaLines.join(' '), start: 0, end: 2, delivery: 'calm', verbatim: false }],
+      } });
+    }
+    if (inputs.brief.includes('Cartesia fit fixture')) {
+      assert.ok(inputs.voices.some(voice => voice.voice_id === cartesiaVoice));
+      return answerStream(res, { voiceover: { language: 'en', voiceID: cartesiaVoice, lines: [
+        { text: cartesiaFitLines[0], start: 0.5, end: 2.3, delivery: 'calm', verbatim: false },
+        { text: cartesiaFitLines[1], start: 2.7, end: 4.2, delivery: 'calm', verbatim: false },
+      ] } });
+    }
+    assert.ok(inputs.voices.some(voice => voice.voice_id === voiceForFixture));
+    if (inputs.brief.includes('originally silent') && !body.messages[0].content.includes('This is a retry')) {
+      return answerStream(res, { voiceover: null });
+    }
+    return answerStream(res, { voiceover: {
+      language: 'hi', voiceID: voiceForFixture,
+      lines: [
+        { text: firstVoiceLine, start: 0.65, end: 2.25, delivery: 'warm', verbatim: false },
+        { text: secondVoiceLine, start: 3.55, end: 4.68, delivery: 'upbeat', verbatim: false },
+      ],
+    } });
+  }
+  if (body.messages[0].content.startsWith('Shorten this one voiceover line')) {
+    assert.equal(inputs.language, 'hi');
+    assert.equal(inputs.text, firstVoiceLine);
+    assert.ok(inputs.measuredSeconds > inputs.availableSeconds);
+    return answerStream(res, { text: shorterVoiceLine });
+  }
+  if (body.messages[0].content.startsWith('Design a sound effects pass')) {
+    assert.equal(inputs.duration, 5);
+    assert.deepEqual(inputs.cues.map(cue => cue.time), [1.2, 3.6]);
+    assert.equal(inputs.sounds.length, 34);
+    assert.ok(inputs.sounds.every(sound => sound.sound.startsWith('rensei-')));
+    const effects = inputs.notes
+      ? inputs.currentEffects.map(effect => effect.sound === 'rensei-granular-button-25'
+        ? { ...effect, sound: 'rensei-beatbox-click', label: 'Softer snap', volume: 0.22 }
+        : effect)
+      : [
+        { sound: 'rensei-granular-button-25', label: 'Phone snaps', start: 1.2, volume: 0.5 },
+        { sound: 'rensei-enter', label: 'Final reveal', start: 3.6, volume: 0.35 },
+      ];
+    return answerStream(res, { effects });
+  }
   if (inputs.brief.includes('Qwen4 test')) {
     assert.equal(body.model, 'qwen4-max');
     assert.equal(body.enable_thinking, true);

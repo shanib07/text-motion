@@ -9,6 +9,7 @@ struct HyperMotionPage: Identifiable {
     let id = UUID()
     let source: String
     let attachments: [ProjectAttachment]
+    let audioContext: HyperMotionAudio.Context
 
     static func assetPath(_ index: Int) -> String { "assets/reference-\(index + 1).png" }
 
@@ -55,6 +56,11 @@ struct HyperMotionPage: Identifiable {
         - Reference the supplied PNGs via the assets[].path values in img[src] or SVG image[href].
           Use system fonts, inline CSS and authored SVG. This build has no external files, remote
           media, network requests, additional libraries, script dependencies or player controls.
+        - Include a non-executable <script type="application/json" id="text-motion-audio-cues"> with
+          a JSON array of {"time":1.2,"label":"Phone snaps into place"} objects at meaningful
+          visual moments. Use global seconds. Include each story beat, text reveal, main reveal and
+          important transition, with labels that describe what the viewer sees or reads.
+          Keep quiet holds out of the list. The app adds and mixes audio separately.
         - On repair, fix diagnostics and preserve the working creative choices. Return complete HTML.
           If previousHtml is partial, rebuild a complete composition from the original inputs.
 

@@ -479,6 +479,155 @@ final class MockFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy HTML"].exists)
     }
 
+    func testHyperMotionGeneratesEditsAndExportsAudio() throws {
+        let app = try openPlayground(brief: "HyperMotion audio fixture \(UUID().uuidString.prefix(6))", provider: "xkiroQwen")
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        app.buttons["Generate HyperMotion"].tap()
+        let generate = app.buttons["Generate Audio"]
+        waitUntil(generate, predicate: "enabled == true", timeout: 35)
+        generate.tap()
+        XCTAssertTrue(app.staticTexts["Effects ready"].waitForExistence(timeout: 20), app.debugDescription)
+        app.buttons["Edit Audio"].tap()
+        XCTAssertTrue(app.staticTexts["Phone snaps"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Granular Button 25 · 1.20s"].exists)
+        let notes = app.descendants(matching: .any)["HyperMotion audio notes"].firstMatch
+        notes.tap()
+        notes.typeText("Make it softer")
+        app.buttons["Apply AI Edit"].tap()
+        XCTAssertTrue(app.staticTexts["Softer snap"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Beatbox Click · 1.20s"].exists)
+        app.buttons["Add Effect"].tap()
+        XCTAssertTrue(app.staticTexts["Granular Button 25 · 0.00s"].waitForExistence(timeout: 5))
+
+        let environment = ProcessInfo.processInfo.environment
+        if let music = environment["TEXT_MOTION_TEST_MUSIC"], let voice = environment["TEXT_MOTION_TEST_VOICE"] {
+            importHyperMotionAudio(app, track: "Music", name: music)
+            importHyperMotionAudio(app, track: "Voiceover", name: voice)
+            XCTAssertTrue(app.switches["Lower music under voiceover"].exists)
+        }
+        app.navigationBars["Edit Audio"].buttons["Done"].tap()
+        let play = app.webViews.buttons["Play"]
+        play.tap()
+        let pause = app.webViews.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        let export = app.buttons["Export MP4"]
+        waitUntil(export, predicate: "enabled == true", timeout: 30)
+        export.tap()
+        let share = app.buttons["Share MP4"]
+        XCTAssertTrue(share.waitForExistence(timeout: 150), app.debugDescription)
+    }
+
+    func testHyperMotionGeneratesVoiceoverFromPreviewAfterEmptyDraft() throws {
+        let app = try openPlayground(brief: "HyperMotion originally silent Hindi voiceover fixture \(UUID().uuidString.prefix(6))",
+                                     provider: "xkiroQwen", voiceover: true)
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        app.buttons["Generate HyperMotion"].tap()
+        let generate = app.buttons["Generate Voiceover"]
+        waitUntil(generate, predicate: "enabled == true", timeout: 35)
+        generate.tap()
+        XCTAssertTrue(app.staticTexts["Voiceover ready"].waitForExistence(timeout: 15), app.debugDescription)
+        let edit = app.buttons["Edit Audio"]
+        edit.tap()
+        XCTAssertTrue(app.staticTexts["ElevenLabs · Eldrin"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["HyperMotion audio error"].exists)
+        if let music = ProcessInfo.processInfo.environment["TEXT_MOTION_TEST_MUSIC"] {
+            importHyperMotionAudio(app, track: "Music", name: music)
+            XCTAssertTrue(app.switches["Lower music under voiceover"].exists)
+        }
+        app.navigationBars["Edit Audio"].buttons["Done"].tap()
+        let export = app.buttons["Export MP4"]
+        waitUntil(export, predicate: "enabled == true", timeout: 25)
+        export.tap()
+        XCTAssertTrue(app.buttons["Share MP4"].waitForExistence(timeout: 150), app.debugDescription)
+    }
+
+    func testHyperMotionGeneratesEffectsWithoutVoiceover() throws {
+        let app = try openPlayground(brief: "HyperMotion effects-only voiceover fixture \(UUID().uuidString.prefix(6))",
+                                     provider: "xkiroQwen", voiceover: true)
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        app.buttons["Generate HyperMotion"].tap()
+        let audio = app.buttons["Generate Audio"]
+        waitUntil(audio, predicate: "enabled == true", timeout: 35)
+        audio.tap()
+        XCTAssertTrue(app.staticTexts["Effects ready"].waitForExistence(timeout: 15), app.debugDescription)
+        let edit = app.buttons["Edit Audio"]
+        waitUntil(edit, predicate: "enabled == true", timeout: 25)
+        edit.tap()
+        XCTAssertTrue(app.buttons["Add Voiceover"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["ElevenLabs · Eldrin"].exists)
+    }
+
+    func testHyperMotionCartesiaHonorsExplicitCueTimes() throws {
+        try verifyCartesiaVoiceover(brief: """
+            Cartesia timed fixture \(UUID().uuidString.prefix(6)).
+            0.0-0.5s: Fade in the title.
+            0.65-1.55s - "Take a breath."
+            3.55-4.68s - "Ready to focus."
+            """, firstLine: "Take a breath.", firstWindow: "0.65s–1.55s · Calm",
+            lastLine: "Ready to focus.", lastWindow: "3.55s–4.68s · Calm")
+    }
+
+    func testHyperMotionCartesiaFitsLongLineBeforeTheNextCue() throws {
+        try verifyCartesiaVoiceover(brief: "Cartesia fit fixture \(UUID().uuidString.prefix(6)).",
+            firstLine: "An international transaction begins.", firstWindow: "0.50s–2.58s · Calm",
+            lastLine: "Routed instantly across borders.", lastWindow: "2.70s–4.20s · Calm")
+    }
+
+    func testHyperMotionReplansDenseVoiceoverUsingRuntime() throws {
+        try verifyCartesiaVoiceover(brief: "Photosynthesis voiceover budget fixture \(UUID().uuidString.prefix(6)).",
+            firstLine: "Plants use sunlight.", firstWindow: "0.65s–2.05s · Calm",
+            lastLine: "Oxygen is released.", lastWindow: "7.65s–9.20s · Calm")
+    }
+
+    private func verifyCartesiaVoiceover(brief: String, firstLine: String, firstWindow: String,
+                                        lastLine: String, lastWindow: String) throws {
+        let app = try openPlayground(brief: brief, provider: "xkiroQwen", voiceover: true, usesCartesia: true)
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        app.buttons["Generate HyperMotion"].tap()
+        let generate = app.buttons["Generate Voiceover"]
+        waitUntil(generate, predicate: "enabled == true", timeout: 35)
+        generate.tap()
+        XCTAssertTrue(app.staticTexts["Voiceover ready"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["Edit Audio"].tap()
+        XCTAssertTrue(app.staticTexts["Cartesia · Fixture Narrator"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[firstLine].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts[firstWindow].exists, app.debugDescription)
+        if let music = ProcessInfo.processInfo.environment["TEXT_MOTION_TEST_MUSIC"] {
+            importHyperMotionAudio(app, track: "Music", name: music)
+        }
+        let secondLine = app.staticTexts[lastLine]
+        if !secondLine.exists { app.swipeUp() }
+        XCTAssertTrue(secondLine.exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts[lastWindow].exists, app.debugDescription)
+        app.navigationBars["Edit Audio"].buttons["Done"].tap()
+        let export = app.buttons["Export MP4"]
+        waitUntil(export, predicate: "enabled == true", timeout: 25)
+        export.tap()
+        let completion = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ OR identifier == %@", "Share MP4", "HyperMotion audio error")).firstMatch
+        XCTAssertTrue(completion.waitForExistence(timeout: 75), app.debugDescription)
+        XCTAssertTrue(app.buttons["Share MP4"].exists, app.debugDescription)
+    }
+
+    private func importHyperMotionAudio(_ app: XCUIApplication, track: String, name: String) {
+        app.buttons["Add \(track)"].tap()
+        let fileLabel = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", fileLabel)).firstMatch
+        if !file.waitForExistence(timeout: 4) {
+            let browse = app.buttons["Browse"].firstMatch
+            if browse.exists { browse.tap() }
+            let local = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "On My iPhone")).firstMatch
+            if local.exists { local.tap() }
+            let downloads = app.cells.containing(.staticText, identifier: "Downloads").firstMatch
+            if downloads.exists { downloads.tap() }
+        }
+        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        file.tap()
+        if app.buttons["Open"].exists { app.buttons["Open"].tap() }
+        XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testHyperMotionRepairsBadCompositionAndRuntimeError() throws {
         for issue in ["bad root", "runtime error"] {
             let app = try openPlayground(brief: "HyperMotion \(issue) fixture \(UUID().uuidString.prefix(6))", provider: "qwen")
@@ -542,7 +691,8 @@ final class MockFlowTests: XCTestCase {
         XCTAssertTrue(app.webViews.images["HyperMotion reference 2"].exists)
     }
 
-    private func openPlayground(brief text: String, provider: String = "nvidiaKimi") throws -> XCUIApplication {
+    private func openPlayground(brief text: String, provider: String = "nvidiaKimi", voiceover: Bool = false,
+                                usesCartesia: Bool = false) throws -> XCUIApplication {
         guard let port = ProcessInfo.processInfo.environment["TEXT_MOTION_PLAYGROUND_TEST_PORT"] else {
             throw XCTSkip("Run against service/test/fixtures/playground.mjs.")
         }
@@ -552,6 +702,10 @@ final class MockFlowTests: XCTestCase {
                                "-TextMotionSceneWorkspace", "ws-text-motion"]
         app.launchEnvironment["TEXT_MOTION_SCENE_TEST_PORT"] = port
         app.launchEnvironment["TEXT_MOTION_SCENE_FIXTURE_KEY"] = "1"
+        if voiceover {
+            app.launchEnvironment["TEXT_MOTION_VOICE_FIXTURE"] = usesCartesia ? "cartesia" : "1"
+            app.launchArguments += ["-TextMotionPreferredVoiceID", "", "-TextMotionCartesiaVoiceID", ""]
+        }
         app.launch()
         app.buttons["Playground"].tap()
         let brief = app.textViews["Playground brief"]

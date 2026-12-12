@@ -244,7 +244,9 @@ final class SceneWorkflow {
                 current.html = try FullScenePage.extractHTML(current.answer)
                 current.state = "Checking HyperFrames playback"
                 set(current, for: stage)
-                let page = HyperMotionPage(source: current.html, attachments: context.inputs.attachments)
+                let page = HyperMotionPage(source: current.html, attachments: context.inputs.attachments,
+                    audioContext: .init(provider: context.provider, workspace: context.workspace,
+                                        brief: context.inputs.brief, exactCopy: context.inputs.exactCopy))
                 try await HyperMotionWebView.validate(page)
                 try Task.checkCancellation()
                 hyperMotionPage = page

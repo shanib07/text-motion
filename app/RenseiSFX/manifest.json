@@ -1,0 +1,206 @@
+{
+  "rensei-beatbox-click": {
+    "file": "beatbox-click.mp3",
+    "name": "Beatbox Click",
+    "duration": 0.580499,
+    "description": "Short beatbox tick with a fast attack. Use for tactile taps or a sharp cut."
+  },
+  "rensei-countdown-spin-6": {
+    "file": "countdown-spin-6.wav",
+    "name": "Countdown Spin 6",
+    "duration": 0.5005,
+    "description": "Quiet rotating tick cluster for a quick countdown or rolling digits."
+  },
+  "rensei-enter": {
+    "file": "enter.wav",
+    "name": "Enter",
+    "duration": 0.800792,
+    "description": "Short enter-key accent for a committed selection or confirmed action."
+  },
+  "rensei-glass-riser": {
+    "file": "glass-riser.wav",
+    "name": "Glass Riser",
+    "duration": 3.303313,
+    "description": "Glass-textured build for a reveal. The first strong swell peaks around 1.12 s in."
+  },
+  "rensei-glitch-flicker-2": {
+    "file": "glitch-flicker-2.wav",
+    "name": "Glitch Flicker 2",
+    "duration": 0.85,
+    "description": "Very quiet text glitch. The flicker starts about 0.31 s in."
+  },
+  "rensei-glitch-flicker-30": {
+    "file": "glitch-flicker-30.wav",
+    "name": "Glitch Flicker 30",
+    "duration": 0.934271,
+    "description": "Pronounced digital flicker. Trim roughly 0.10 s of lead-in for a text reveal."
+  },
+  "rensei-glitch-flicker-31": {
+    "file": "glitch-flicker-31.wav",
+    "name": "Glitch Flicker 31",
+    "duration": 1.5015,
+    "description": "Longer sustained digital flicker with a stronger hit toward the end."
+  },
+  "rensei-glitch-flicker-52": {
+    "file": "glitch-flicker-52.wav",
+    "name": "Glitch Flicker 52",
+    "duration": 1.083333,
+    "description": "Text glitch with an early accent and a lighter, extended flicker."
+  },
+  "rensei-glitch-flicker-8": {
+    "file": "glitch-flicker-8.wav",
+    "name": "Glitch Flicker 8",
+    "duration": 0.816667,
+    "description": "Quiet text stutter with an immediate start and several small flickers."
+  },
+  "rensei-gradient-wipe": {
+    "file": "gradient-wipe.mp3",
+    "name": "Gradient Wipe",
+    "duration": 2.089796,
+    "description": "Broad gradient transition with a soft lead-in and a crest about 1.08 s in."
+  },
+  "rensei-granular-combo-35": {
+    "file": "granular-combo-35.wav",
+    "name": "Granular Combo 35",
+    "duration": 2.602604,
+    "description": "Layered granular transition with a strong center around 1.23 s."
+  },
+  "rensei-granular-combo-37": {
+    "file": "granular-combo-37.wav",
+    "name": "Granular Combo 37",
+    "duration": 3.670333,
+    "description": "Long granular sequence for a full transition or several linked moves."
+  },
+  "rensei-granular-combo-46": {
+    "file": "granular-combo-46.wav",
+    "name": "Granular Combo 46",
+    "duration": 2.969635,
+    "description": "Shorter burst inside a granular build and tail. Crest about 1.06 s in."
+  },
+  "rensei-granular-combo-2-wyx-motion": {
+    "file": "granular-combo-2-wyx-motion.mp3",
+    "name": "Granular Combo 2 (wyx.motion)",
+    "duration": 3.691973,
+    "description": "Long, busy granular sequence for a multi-part reveal. Use low gain."
+  },
+  "rensei-granular-combo-wyx-motion": {
+    "file": "granular-combo-wyx-motion.mp3",
+    "name": "Granular Combo (wyx.motion)",
+    "duration": 2.136236,
+    "description": "Granular transition with a short burst about 1 s into the file."
+  },
+  "rensei-granular-button-13": {
+    "file": "granular-button-13.wav",
+    "name": "Granular Button 13",
+    "duration": 0.266939,
+    "description": "Sharp, compact button tap; main transient around 0.05 s."
+  },
+  "rensei-granular-button-17": {
+    "file": "granular-button-17.wav",
+    "name": "Granular Button 17",
+    "duration": 0.333673,
+    "description": "Textured button accent whose strongest hit is about 0.12 s in."
+  },
+  "rensei-granular-button-2": {
+    "file": "granular-button-2.wav",
+    "name": "Granular Button 2",
+    "duration": 0.367052,
+    "description": "Quick button tap with about 0.10 s of lead-in."
+  },
+  "rensei-granular-button-22": {
+    "file": "granular-button-22.wav",
+    "name": "Granular Button 22",
+    "duration": 0.166848,
+    "description": "Very short button action with its strongest accent near the end."
+  },
+  "rensei-granular-button-25": {
+    "file": "granular-button-25.wav",
+    "name": "Granular Button 25",
+    "duration": 0.533878,
+    "description": "Short button click with a quick front edge and a softer tail."
+  },
+  "rensei-granular-button-33": {
+    "file": "granular-button-33.wav",
+    "name": "Granular Button 33",
+    "duration": 0.967646,
+    "description": "Fuller selection gesture with an early hit and a longer decay."
+  },
+  "rensei-granular-button-34": {
+    "file": "granular-button-34.wav",
+    "name": "Granular Button 34",
+    "duration": 0.266939,
+    "description": "Immediate granular button accent for a quick selection."
+  },
+  "rensei-granular-button-wyx-motion": {
+    "file": "granular-button-wyx-motion.mp3",
+    "name": "Granular Button (wyx.motion)",
+    "duration": 0.18576,
+    "description": "Short, immediate granular tap for button presses or snap-ins."
+  },
+  "rensei-granular-splash-71": {
+    "file": "granular-splash-71.wav",
+    "name": "Granular Splash 71",
+    "duration": 1.968646,
+    "description": "Same take as Granular Splash 52. Textured transition with a 0.37 s crest."
+  },
+  "rensei-granular-splash-2": {
+    "file": "granular-splash-2.wav",
+    "name": "Granular Splash 2",
+    "duration": 1.701708,
+    "description": "Strong textured splash with an early accent. Use moderate gain for moving objects."
+  },
+  "rensei-granular-splash-30": {
+    "file": "granular-splash-30.wav",
+    "name": "Granular Splash 30",
+    "duration": 2.102109,
+    "description": "Granular movement or transform with a pronounced swell, cresting about 0.26 s in."
+  },
+  "rensei-granular-splash-52": {
+    "file": "granular-splash-52.wav",
+    "name": "Granular Splash 52",
+    "duration": 1.968646,
+    "description": "Textured transition with roughly 0.2 s of lead-in; crest about 0.37 s."
+  },
+  "rensei-granular-splash-9": {
+    "file": "granular-splash-9.wav",
+    "name": "Granular Splash 9",
+    "duration": 0.533878,
+    "description": "Compact splash with immediate attack for quick shifts or flicks."
+  },
+  "rensei-granular-splash-2-wyx-motion": {
+    "file": "granular-splash-2-wyx-motion.mp3",
+    "name": "Granular Splash 2 (wyx.motion)",
+    "duration": 1.486077,
+    "description": "Longer motion accent whose main swell peaks about 0.59 s in."
+  },
+  "rensei-granular-splash-wyx-motion": {
+    "file": "granular-splash-wyx-motion.mp3",
+    "name": "Granular Splash (wyx.motion)",
+    "duration": 0.650159,
+    "description": "Quick granular splash with an immediate attack; useful on a fast transform."
+  },
+  "rensei-impact-wobbler-sub-drop": {
+    "file": "impact-wobbler-sub-drop.wav",
+    "name": "Impact Wobbler Sub Drop",
+    "duration": 3.866667,
+    "description": "Long, bass-heavy wobble and drop. Reserve for a major hit and use low gain."
+  },
+  "rensei-number-count-up-or-down-1": {
+    "file": "number-count-up-or-down-1.wav",
+    "name": "Number Count Up or Down 1",
+    "duration": 3.716667,
+    "description": "Very quiet, extended counter roll for animated numbers."
+  },
+  "rensei-number-count-up-or-down-3": {
+    "file": "number-count-up-or-down-3.wav",
+    "name": "Number Count Up or Down 3",
+    "duration": 1.533333,
+    "description": "Short counter roll with a distinct accent about halfway through."
+  },
+  "rensei-sliding-count": {
+    "file": "sliding-count.wav",
+    "name": "Sliding Count",
+    "duration": 0.867542,
+    "description": "Short sliding counter accent. Audible movement starts about 0.21 s in."
+  }
+}

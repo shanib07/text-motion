@@ -25,6 +25,7 @@
 		A00000000000000000000076 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000071 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js */; };
 		A00000000000000000000077 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000072 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js */; };
 		A00000000000000000000078 /* ../service/node_modules/gsap/dist/gsap.min.js in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000073 /* ../service/node_modules/gsap/dist/gsap.min.js */; };
+		A0000000000000000000007B /* RenseiSFX in Resources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000007A /* RenseiSFX */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +62,7 @@
 		A00000000000000000000071 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js"; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000072 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js"; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000073 /* ../service/node_modules/gsap/dist/gsap.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = ../service/node_modules/gsap/dist/gsap.min.js; sourceTree = SOURCE_ROOT; };
+		A0000000000000000000007A /* RenseiSFX */ = {isa = PBXFileReference; lastKnownFileType = folder; path = RenseiSFX; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -128,6 +130,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000070 /* HyperFramesSkill */,
+				A0000000000000000000007A /* RenseiSFX */,
 				A00000000000000000000071 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js */,
 				A00000000000000000000072 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js */,
 				A00000000000000000000073 /* ../service/node_modules/gsap/dist/gsap.min.js */,
@@ -236,6 +239,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00000000000000000000075 /* HyperFramesSkill in Resources */,
+				A0000000000000000000007B /* RenseiSFX in Resources */,
 				A00000000000000000000076 /* ../service/node_modules/@hyperframes/player/dist/hyperframes-player.global.js in Resources */,
 				A00000000000000000000077 /* ../service/node_modules/@hyperframes/player/dist/hyperframe.runtime.iife.js in Resources */,
 				A00000000000000000000078 /* ../service/node_modules/gsap/dist/gsap.min.js in Resources */,

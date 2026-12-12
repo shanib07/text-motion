@@ -40,6 +40,12 @@ Use **Attach Images** to add up to four photos. HyperMotion sends the imported P
 
 Run `npm ci --ignore-scripts` in `service/` before building the app to install the pinned player and GSAP resources. Generation uses the iPhone's connection to Qwen. Once the preview has loaded, playback works offline in Playground. [HyperFrames v0.10.30](https://github.com/heygen-com/hyperframes/releases/tag/v0.10.30)
 
+In **HyperMotion → Preview**, tap **Generate Audio** to place effects from the 34 bundled Rensei sounds. Open **Edit Audio** to audition or replace an effect, adjust its start and volume, or ask the same AI provider to revise the effects. Choose **Add Music** and **Add Voiceover** to import audio from Files. When both are present, the mix lowers music under the voiceover by default. Play the preview to hear the mix, then tap **Export MP4 → Share MP4** to save a single video on the phone.
+
+In **Playground → HyperMotion → Preview**, tap **Generate Voiceover** to add narration to the finished animation. Choose Cartesia or ElevenLabs in **Edit Audio → Voiceover Settings**. Text Motion stores each provider's API key in the iPhone Keychain. An ElevenLabs key with **Voices Read** access can browse account voices. [Cartesia API keys](https://play.cartesia.ai/keys) · [ElevenLabs API keys](https://elevenlabs.io/app/developers/api-keys)
+
+Qwen drafts separate lines using the finished video's runtime, visual cues, and time reserved for pauses. Text Motion checks the draft's estimated speaking time before requesting recordings. Add quoted lines on separate rows in your brief, such as `0.6–2.0s — “Take a breath.”`, to use those words and times exactly. The voice provider records each line, and Text Motion uses its speech timestamps to place the first word and keep the gaps between lines. In **Edit Audio**, choose the **Voice Actor** or adjust any line’s text, start, end, and **Delivery**. Tap **Generate Voiceover** to apply the edits.
+
 ### Transfer an NVIDIA key once without typing it on the iPhone
 
 For a personal development build, connect the iPhone to Xcode and run `npm run setup:nvidia-phone` in `service/` to stage the key privately. With the Debug build installed, copy `service/data/iphone/nvidia-key-handoff.json` into `Library/nvidia-key-handoff.json` in the app’s data container using `xcrun devicectl device copy to`.

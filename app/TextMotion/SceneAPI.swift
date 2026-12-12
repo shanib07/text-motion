@@ -53,17 +53,53 @@ enum SceneError: LocalizedError {
     }
 }
 
+struct DeviceCredential {
+    let service: String
+    let account: String
+
+    private var match: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    func load() -> String? {
+        var query = match
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let bytes = result as? Data else {
+            return nil
+        }
+        return String(data: bytes, encoding: .utf8)
+    }
+
+    func save(_ key: String) throws {
+        guard !key.isEmpty, key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw SceneError.invalidKey }
+        let value = [kSecValueData as String: Data(key.utf8)]
+        var status = SecItemUpdate(match as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = match.merging(value) { _, data in data }
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw SceneError.keychain }
+    }
+
+    func remove() throws {
+        let status = SecItemDelete(match as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw SceneError.keychain }
+    }
+}
+
 enum SceneCredentials {
-    private static func query(_ provider: SceneProvider) -> [String: Any] {
+    private static func vault(_ provider: SceneProvider) -> DeviceCredential {
         let service: String
         #if DEBUG && targetEnvironment(simulator)
         service = SceneAPI.fixturePort == nil ? "TextMotion.SceneAPI" : "TextMotion.SceneAPI.Fixture"
         #else
         service = "TextMotion.SceneAPI"
         #endif
-        return [kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: service,
-                kSecAttrAccount as String: (provider.usesNVIDIA ? SceneProvider.nvidiaKimi : provider).rawValue]
+        return DeviceCredential(service: service, account: (provider.usesNVIDIA ? SceneProvider.nvidiaKimi : provider).rawValue)
     }
 
     static func key(for provider: SceneProvider) -> String? {
@@ -72,14 +108,7 @@ enum SceneCredentials {
             return SceneAPI.fixtureKey
         }
         #endif
-        var query = query(provider)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let bytes = result as? Data else {
-            return nil
-        }
-        let key = String(data: bytes, encoding: .utf8)
+        let key = vault(provider).load()
         #if DEBUG && targetEnvironment(simulator)
         if key == SceneAPI.fixtureKey && SceneAPI.fixturePort == nil { return nil }
         #endif
@@ -89,15 +118,7 @@ enum SceneCredentials {
     static func save(_ key: String, for provider: SceneProvider) throws {
         guard !key.isEmpty, key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw SceneError.invalidKey }
         if provider.usesNVIDIA && !key.hasPrefix("nvapi-") { throw SceneError.invalidNVIDIAKey }
-        let match = query(provider)
-        let value = [kSecValueData as String: Data(key.utf8)]
-        var status = SecItemUpdate(match as CFDictionary, value as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = match.merging(value) { _, data in data }
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            status = SecItemAdd(item as CFDictionary, nil)
-        }
-        guard status == errSecSuccess else { throw SceneError.keychain }
+        try vault(provider).save(key)
     }
 
     #if DEBUG && !targetEnvironment(simulator)
@@ -116,7 +137,7 @@ enum SceneCredentials {
     #endif
 }
 
-private final class SceneRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class SceneRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -249,38 +270,6 @@ struct SceneAPI {
 
     func makeRequest(_ inputs: ProjectInputs, provider: SceneProvider, workspace: String, generation: SceneGeneration,
                      storyboardRepair: SceneRepair? = nil, systemPrompt: String? = nil) throws -> SceneRequest {
-        var url: URL?
-        var body: [String: Any]
-        switch provider {
-        case .nvidiaKimi:
-            url = URL(string: "https://integrate.api.nvidia.com/v1/chat/completions")
-            body = ["model": "moonshotai/kimi-k3.1-pro", "max_tokens": 16384, "seed": 0,
-                    "stream": true, "stream_options": ["include_usage": true], "reasoning_effort": "low"]
-        case .nvidiaStep:
-            url = URL(string: "https://integrate.api.nvidia.com/v1/chat/completions")
-            body = ["model": "stepfun-ai/step-5-preview", "max_tokens": 16384, "stream": true]
-        case .kimi:
-            url = URL(string: "https://api.moonshot.ai/v1/chat/completions")
-            body = ["model": "kimi-k3", "max_completion_tokens": 36000, "reasoning_effort": "high"]
-        case .qwen:
-            guard Self.isWorkspace(workspace) else { throw SceneError.invalidWorkspace }
-            url = URL(string: "https://\(workspace).ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions")
-            body = ["model": "qwen4-max", "enable_thinking": true,
-                    "stream": true, "stream_options": ["include_usage": true]]
-        case .xkiroQwen:
-            url = URL(string: "https://api.xkiro.com/v1/chat/completions")
-            body = ["model": "qwen/qwen3.8-max:free", "max_tokens": 36000,
-                    "stream": true, "stream_options": ["include_usage": true], "reasoning_effort": "on"]
-        case .pairedMac:
-            throw SceneError.credentials
-        }
-        #if DEBUG && targetEnvironment(simulator)
-        if let port = Self.fixturePort {
-            url = URL(string: "http://127.0.0.1:\(port)/chat/completions")
-        }
-        #endif
-        guard let url else { throw SceneError.invalidWorkspace }
-
         var data: [String: Any] = [
             "brief": inputs.brief, "exactCopy": inputs.exactCopy as Any? ?? NSNull(),
             "assets": inputs.attachments.enumerated().map { index, asset -> [String: Any] in
@@ -320,11 +309,57 @@ struct SceneAPI {
         }
         let instructions = try systemPrompt ?? FullScenePage.instructions(for: generation,
                                                            hasTransparentAssets: inputs.attachments.contains(where: \.hasTransparency))
+        return try request(provider: provider, workspace: workspace, instructions: instructions, content: content)
+    }
+
+    func makeAudioRequest(_ input: Data, provider: SceneProvider, workspace: String, instructions: String) throws -> SceneRequest {
+        try request(provider: provider, workspace: workspace, instructions: instructions,
+                    content: [["type": "text", "text": String(decoding: input, as: UTF8.self)]], audio: true)
+    }
+
+    private func request(provider: SceneProvider, workspace: String, instructions: String,
+                         content: [[String: Any]], audio: Bool = false) throws -> SceneRequest {
+        var url: URL?
+        var body: [String: Any]
+        switch provider {
+        case .nvidiaKimi:
+            url = URL(string: "https://integrate.api.nvidia.com/v1/chat/completions")
+            body = ["model": "moonshotai/kimi-k3.1-pro", "max_tokens": 16384, "seed": 0,
+                    "stream": true, "stream_options": ["include_usage": true], "reasoning_effort": "low"]
+        case .nvidiaStep:
+            url = URL(string: "https://integrate.api.nvidia.com/v1/chat/completions")
+            body = ["model": "stepfun-ai/step-5-preview", "max_tokens": 16384, "stream": true]
+        case .kimi:
+            url = URL(string: "https://api.moonshot.ai/v1/chat/completions")
+            body = ["model": "kimi-k3", "max_completion_tokens": 36000, "reasoning_effort": "high"]
+        case .qwen:
+            guard Self.isWorkspace(workspace) else { throw SceneError.invalidWorkspace }
+            url = URL(string: "https://\(workspace).ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions")
+            body = ["model": "qwen4-max", "enable_thinking": true,
+                    "stream": true, "stream_options": ["include_usage": true]]
+        case .xkiroQwen:
+            url = URL(string: "https://api.xkiro.com/v1/chat/completions")
+            body = ["model": "qwen/qwen3.8-max:free", "max_tokens": 36000,
+                    "stream": true, "stream_options": ["include_usage": true], "reasoning_effort": "on"]
+        case .pairedMac:
+            throw SceneError.credentials
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if let port = Self.fixturePort {
+            url = URL(string: "http://127.0.0.1:\(port)/chat/completions")
+        }
+        #endif
+        guard let url else { throw SceneError.invalidWorkspace }
+
+        if audio {
+            if provider == .qwen { body["enable_thinking"] = false }
+            if provider == .xkiroQwen { body.removeValue(forKey: "reasoning_effort") }
+        }
         body["messages"] = [
             ["role": "system", "content": instructions],
             ["role": "user", "content": content]
         ]
-        var request = URLRequest(url: url, timeoutInterval: 300)
+        var request = URLRequest(url: url, timeoutInterval: audio ? 30 : 300)
         request.httpMethod = "POST"
         let streams = body["stream"] as? Bool == true
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

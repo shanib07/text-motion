@@ -25,6 +25,7 @@ struct PlaygroundView: View {
     @State private var promptError: String?
     @State private var pasted = PastedHTMLPreview()
     @State private var audio = SceneAudioExport()
+    @State private var hyperMotionAudio = HyperMotionAudio()
     @State private var hyperMotionPreviewError: String?
     @FocusState private var editing: Bool
     private let mode: Mode
@@ -134,6 +135,7 @@ struct PlaygroundView: View {
         }
         .onChange(of: workflow.hyperMotionPage?.id) { _, id in
             hyperMotionPreviewError = nil
+            hyperMotionAudio.reset()
             if id != nil && stage == .hyperMotion { tab = .preview }
         }
         .sheet(isPresented: $showingNotes) {
@@ -471,11 +473,14 @@ struct PlaygroundView: View {
                     if let hyperMotionPreviewError {
                         Text(hyperMotionPreviewError).font(.footnote).foregroundStyle(.orange)
                     }
-                    HyperMotionWebView(page: page) { result in
+                    HyperMotionWebView(page: page, audio: hyperMotionAudio) { result in
                         guard workflow.hyperMotionPage?.id == page.id else { return }
                         if case .failure(let error) = result { hyperMotionPreviewError = error.localizedDescription }
                     }
                     .id(page.id)
+                    .allowsHitTesting(hyperMotionAudio.progress == nil)
+                    HyperMotionAudioView(audio: hyperMotionAudio)
+                        .id(page.id)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {

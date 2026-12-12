@@ -3,9 +3,10 @@ import WebKit
 
 struct HyperMotionWebView: UIViewRepresentable {
     let page: HyperMotionPage
+    let audio: HyperMotionAudio
     let onResult: @MainActor (Result<Void, any Error>) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(page: page, validate: false, onResult: onResult) }
+    func makeCoordinator() -> Coordinator { Coordinator(page: page, validate: false, audio: audio, onResult: onResult) }
 
     func makeUIView(context: Context) -> WKWebView {
         let view = context.coordinator.makeView()
@@ -38,7 +39,7 @@ struct HyperMotionWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private static let rules = """
         [
           {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
@@ -49,15 +50,18 @@ struct HyperMotionWebView: UIViewRepresentable {
         let page: HyperMotionPage
         let validate: Bool
         var onResult: @MainActor (Result<Void, any Error>) -> Void
+        private weak var audio: HyperMotionAudio?
         private var task: Task<Void, Never>?
         private var timeout: Task<Void, Never>?
         private var allowShell = false
         private var allowComposition = false
         private var finished = false
 
-        init(page: HyperMotionPage, validate: Bool, onResult: @escaping @MainActor (Result<Void, any Error>) -> Void) {
+        init(page: HyperMotionPage, validate: Bool, audio: HyperMotionAudio? = nil,
+             onResult: @escaping @MainActor (Result<Void, any Error>) -> Void) {
             self.page = page
             self.validate = validate
+            self.audio = audio
             self.onResult = onResult
         }
 
@@ -66,6 +70,7 @@ struct HyperMotionWebView: UIViewRepresentable {
             configuration.websiteDataStore = .nonPersistent()
             configuration.allowsInlineMediaPlayback = true
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+            if audio != nil { configuration.userContentController.add(self, name: "hyperMotionPlayback") }
             let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 568), configuration: configuration)
             view.navigationDelegate = self
             view.accessibilityIdentifier = "HyperMotion player"
@@ -126,18 +131,25 @@ struct HyperMotionWebView: UIViewRepresentable {
                     allowComposition = true
                     let result = try await view.callAsyncJavaScript(
                         """
-                        try { await loadHyperMotion(source, assets, libraries, validate); return ""; }
-                        catch (error) { return String(error?.message || error).slice(0, 1000); }
+                        try { return JSON.stringify({ timeline: await loadHyperMotion(source, assets, libraries, validate) }); }
+                        catch (error) { return JSON.stringify({ error: String(error?.message || error).slice(0, 1000) }); }
                         """,
                         arguments: ["source": page.source, "assets": assets, "validate": validate,
                                     "libraries": ["runtime": resources.runtime, "gsap": resources.gsap,
                                                   "imports": resources.imports]],
                         contentWorld: .page)
-                    if let diagnostic = result as? String, diagnostic.isEmpty {
-                        finish(.success(()))
-                    } else {
-                        fail((result as? String) ?? "The HyperFrames player returned an invalid check result.")
+                    guard !Task.isCancelled, !finished else { return }
+                    struct LoadResult: Decodable {
+                        let timeline: HyperMotionAudio.Timeline?
+                        let error: String?
                     }
+                    let response = try JSONDecoder().decode(LoadResult.self, from: Data((result as? String ?? "").utf8))
+                    guard let timeline = response.timeline else {
+                        fail(response.error ?? "The HyperFrames player returned an invalid check result.")
+                        return
+                    }
+                    audio?.attach(view, page: page, timeline: timeline)
+                    finish(.success(()))
                 } catch {
                     finish(.failure(error))
                 }
@@ -145,7 +157,16 @@ struct HyperMotionWebView: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+            audio?.detach(view)
             fail("The offline HyperFrames browser stopped while running the composition.")
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let view = message.webView,
+                  let state = message.body as? [String: Any], let time = state["time"] as? Double,
+                  let paused = state["paused"] as? Bool, let rate = state["rate"] as? Double,
+                  let volume = state["volume"] as? Double else { return }
+            audio?.follow(view, time: time, paused: paused, rate: rate, volume: volume)
         }
 
         func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
@@ -171,6 +192,8 @@ struct HyperMotionWebView: UIViewRepresentable {
             finished = true
             timeout?.cancel()
             task?.cancel()
+            audio?.detach(view)
+            view.configuration.userContentController.removeScriptMessageHandler(forName: "hyperMotionPlayback")
             view.navigationDelegate = nil
             view.stopLoading()
         }

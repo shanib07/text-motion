@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Flowmotion — Generating</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  height: 100dvh;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #F7F7F2;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.loader {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: #DCEBA8;
+}
+.mesh {
+  position: absolute;
+  inset: -30%;
+  filter: blur(28px);
+  animation: drift 8s ease-in-out infinite;
+}
+.blob {
+  position: absolute;
+  width: 72%;
+  height: 72%;
+  border-radius: 50%;
+  will-change: transform;
+}
+.blob-1 { background: #E6FFA0; top: -4%; left: 0; animation: flow1 6s ease-in-out infinite; }
+.blob-2 { background: #9FD43C; bottom: -10%; right: -5%; animation: flow2 8s ease-in-out infinite; }
+.blob-3 { background: #F6F7DF; bottom: -8%; left: -12%; animation: flow1 9s ease-in-out infinite reverse; }
+.blob-4 { background: #A1A981; top: 0; right: -12%; animation: flow2 7s ease-in-out infinite reverse; }
+.word-wrap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.liquid-word {
+  width: 47%;
+  height: auto;
+  overflow: visible;
+  fill: #171715;
+}
+@keyframes flow1 {
+  0%,100% { transform: translate(0,0) scale(1); }
+  50% { transform: translate(45%,30%) scale(1.2); }
+}
+@keyframes flow2 {
+  0%,100% { transform: translate(0,0) scale(1.1); }
+  50% { transform: translate(-42%,-35%) scale(.9); }
+}
+@keyframes drift {
+  0%,100% { transform: rotate(-12deg) scale(1); }
+  50% { transform: rotate(15deg) scale(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mesh, .blob { animation: none; }
+}
+</style>
+</head>
+<body>
+<div class="loader" role="status" aria-label="Generating video">
+  <div class="mesh" aria-hidden="true">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+    <div class="blob blob-4"></div>
+  </div>
+
+  <div class="word-wrap" aria-hidden="true">
+    <svg class="liquid-word" viewBox="0 0 480 210" xmlns="http://www.w3.org/2000/svg">
+      <g class="glyph"><path class="main"/><path class="extra"/></g>
+      <g class="glyph"><path class="main"/></g>
+      <g class="glyph"><path class="main" fill-rule="evenodd"/></g>
+      <g class="glyph"><path class="main"/></g>
+    </svg>
+  </div>
+
+</div>
+
+<script>
+(()=>{
+const svg = document.querySelector('.liquid-word');
+const glyphs = [...svg.querySelectorAll('.glyph')];
+
+const outlines = [
+  'M142 47 H79 C46 47 25 70 25 104 V176 H55 V105 C55 89 64 79 80 79 H101 C122 79 136 64 142 47Z',
+  'M149 56 L182 45 V176 H149Z',
+  'M245 82 C275 82 295 102 295 130 C295 158 275 177 245 177 C215 177 196 158 196 130 C196 102 215 82 245 82Z',
+  'M300 83 H331 L347 139 L364 83 H394 L411 139 L426 83 H457 L427 176 H395 L379 124 L363 176 H331Z'
+];
+const fDetail = 'M75 108 H111 C123 108 133 103 140 94 C136 122 121 140 97 140 H75Z';
+const oHole = 'M245 110 C257 110 263 118 263 130 C263 142 256 149 245 149 C234 149 227 142 227 130 C227 118 234 110 245 110Z';
+
+const n = 140;
+const tmp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+tmp.setAttribute('visibility', 'hidden');
+svg.appendChild(tmp);
+
+const centers = [102, 194, 286, 378];
+const cy = 112;
+const radius = 17;
+const letterScale = .62;
+const originalCenters = [83.5, 165.5, 245.5, 378.5];
+
+function sample(d, i) {
+  tmp.setAttribute('d', d);
+  const len = tmp.getTotalLength();
+  return Array.from({length:n}, (_, j) => {
+    const p = tmp.getPointAtLength(j * len / n);
+    return [
+      centers[i] + (p.x - originalCenters[i]) * letterScale,
+      cy + (p.y - cy) * letterScale
+    ];
+  });
+}
+
+const letters = outlines.map(sample);
+const detail = sample(fDetail, 0);
+const hole = sample(oHole, 2);
+tmp.remove();
+
+function makeDot(ps, cx) {
+  const area = ps.reduce((a,p,i)=>{
+    const q = ps[(i + 1) % n];
+    return a + p[0] * q[1] - q[0] * p[1];
+  }, 0);
+  const dir = Math.sign(area) || 1;
+  const mx = ps.reduce((a,p)=>a+p[0],0)/n;
+  const my = ps.reduce((a,p)=>a+p[1],0)/n;
+  let u = 0, v = 0;
+  ps.forEach((p,i)=>{
+    const a = dir * 2 * Math.PI * i / n;
+    const x = p[0] - mx;
+    const y = p[1] - my;
+    u += x * Math.cos(a) + y * Math.sin(a);
+    v += y * Math.cos(a) - x * Math.sin(a);
+  });
+  const phase = Math.atan2(v, u);
+  return ps.map((_, i) => {
+    const a = phase + dir * 2 * Math.PI * i / n;
+    return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)];
+  });
+}
+
+const dots = letters.map((p,i)=>makeDot(p, centers[i]));
+const mix = (a,b,m)=>a + (b-a) * m;
+const clamp = t => Math.max(0, Math.min(1, t));
+const ease = t => {
+  t = clamp(t);
+  return t * t * (3 - 2 * t);
+};
+const easeInOut = t => {
+  t = clamp(t);
+  return 0.5 - 0.5 * Math.cos(Math.PI * t);
+};
+const contour = ps => ps.map((p,i)=>(i?'L':'M') + p[0].toFixed(2) + ' ' + p[1].toFixed(2)).join(' ') + 'Z';
+
+function render(i, morph, bounce = 0, squash = 0) {
+  const g = glyphs[i];
+  const cx = centers[i];
+  const liquidSkew = .07 * Math.sin(Math.PI * morph);
+  const lift = 24 * morph + 28 * bounce - 4 * squash;
+  const sx = (1 - liquidSkew) * (1 - .07 * bounce + .20 * squash);
+  const sy = (1 + liquidSkew) * (1 + .10 * bounce - .20 * squash);
+
+  const bend = p => [
+    cx + (p[0] - cx) * sx,
+    cy + (p[1] - cy) * sy
+  ];
+
+  const dMain = contour(
+    dots[i].map((p,j)=>bend([
+      mix(p[0], letters[i][j][0], morph),
+      mix(p[1], letters[i][j][1], morph)
+    ]))
+  );
+
+  let d = dMain;
+
+  if (i === 2) {
+    const k = ease((morph - .28) / .72);
+    if (k > 0) {
+      const mx = hole.reduce((a,p)=>a+p[0],0)/n;
+      const my = hole.reduce((a,p)=>a+p[1],0)/n;
+      d += contour(hole.map(p => bend([
+        mix(mix(cx, mx, morph), p[0], k),
+        mix(mix(cy, my, morph), p[1], k)
+      ])));
+    }
+  }
+
+  g.querySelector('.main').setAttribute('d', d);
+
+  if (i === 0) {
+    const k = ease((morph - .22) / .78);
+    const extra = g.querySelector('.extra');
+    if (k > 0) {
+      const mx = detail.reduce((a,p)=>a+p[0],0)/n;
+      const my = detail.reduce((a,p)=>a+p[1],0)/n;
+      extra.setAttribute('d', contour(detail.map(p => bend([
+        mix(mix(cx, mx, morph), p[0], k),
+        mix(mix(cy, my, morph), p[1], k)
+      ]))));
+    } else {
+      extra.setAttribute('d', '');
+    }
+  }
+
+  g.setAttribute('transform', `translate(0 ${-lift})`);
+}
+
+const cycle = 4500;
+const stagger = 115;
+const bump = t => t > 0 && t < 1 ? Math.sin(Math.PI * t) ** 2 : 0;
+function animate(time) {
+  glyphs.forEach((_, i) => {
+    const t = (time - i * stagger + cycle) % cycle;
+    const morph = bump(t / 2100);
+    const bounce = bump((t - 2220) / 900) + .92 * bump((t - 3420) / 900);
+    const squash = .7 * bump((t - 2100) / 120)
+      + .85 * bump((t - 3120) / 240)
+      + .85 * bump((t - 4320) / 180);
+    render(i, morph, bounce, squash);
+  });
+}
+
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  glyphs.forEach((_, i) => render(i, 0, 0, 0));
+  return;
+}
+
+let start;
+animate(0);
+function tick(now) {
+  if (start === undefined) start = now;
+  animate((now - start) % cycle);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -10,14 +10,9 @@
     <array>
         <string>processing</string>
     </array>
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>Connect to your paired Mac to build storyboards and render your videos.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>Save your exported HyperMotion videos to Photos.</string>
-    <key>TextMotionHost</key><string>$(TEXT_MOTION_HOST)</string>
-    <key>TextMotionPort</key><string>$(TEXT_MOTION_PORT)</string>
-    <key>TextMotionPin</key><string>$(TEXT_MOTION_PIN)</string>
-    <key>TextMotionToken</key><string>$(TEXT_MOTION_TOKEN)</string>
+    <key>EditrrGenerationURL</key><string>$(EDITRR_GENERATION_URL)</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key><true/>

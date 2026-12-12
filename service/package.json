@@ -6,25 +6,17 @@
     "node": ">=22.9"
   },
   "scripts": {
-    "start": "node server.mjs",
-    "iphone": "node scripts/iphone.mjs",
-    "setup:nvidia-phone": "zsh scripts/stage-nvidia-phone.zsh",
-    "setup:claude": "zsh scripts/setup-claude.zsh",
-    "check:claude": "MOTION_PROVIDER=claude node --env-file-if-exists=.env.local scripts/check-claude.mjs",
-    "start:claude": "MOTION_PROVIDER=claude node --env-file-if-exists=.env.local server.mjs",
-    "setup:opustokens": "zsh scripts/setup-claude.zsh opustokens",
-    "check:opustokens": "MOTION_PROVIDER=opustokens node --env-file-if-exists=.env.opustokens scripts/check-claude.mjs",
-    "start:opustokens": "MOTION_PROVIDER=opustokens node --env-file-if-exists=.env.opustokens server.mjs",
-    "setup:qwen": "zsh scripts/setup-claude.zsh qwen",
-    "start:qwen": "MOTION_PROVIDER=qwen node --env-file-if-exists=.env.qwen server.mjs",
+    "start": "npm run start:studio",
+    "setup:qwen": "zsh scripts/setup-qwen.zsh",
+    "start:studio": "node --env-file-if-exists=.env.qwen studio-generation.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@hyperframes/player": "0.10.30",
-    "acorn": "8.19.0",
-    "forma-3d": "0.4.1",
     "gsap": "3.15.0",
-    "playwright-core": "1.65.1",
     "three": "0.160.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
   }
 }

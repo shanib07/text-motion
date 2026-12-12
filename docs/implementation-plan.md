@@ -1,6 +1,6 @@
 # Implementation plan
 
-These milestones describe the original Mac-backed MVP. See [current state](current-state.md) for the direct iPhone storyboard workflow and token usage verification.
+These milestones describe the original Mac-backed MVP. See [current state](current-state.md) for the active Flow Motion studio.
 
 ## 1. Prove the mock path on the Mac
 

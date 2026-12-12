@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Flow Motion — Exporting</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
+.screen{position:relative;width:100%;height:100dvh;overflow:hidden;isolation:isolate;display:grid;place-items:center;background:#DCEBA8;color:#171715;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif}
+.mesh{position:absolute;inset:-30%;filter:blur(48px);animation:drift 8s ease-in-out infinite;z-index:-1}
+.mesh i{position:absolute;width:72%;height:72%;border-radius:50%;will-change:transform}
+.mesh i:nth-child(1){background:#E6FFA0;top:-4%;left:0;animation:flow1 6s ease-in-out infinite}
+.mesh i:nth-child(2){background:#9FD43C;bottom:-10%;right:-5%;animation:flow2 8s ease-in-out infinite}
+.mesh i:nth-child(3){background:#F6F7DF;bottom:-8%;left:-12%;animation:flow1 9s ease-in-out infinite reverse}
+.mesh i:nth-child(4){background:#A1A981;top:0;right:-12%;animation:flow2 7s ease-in-out infinite reverse}
+.content{width:100%;max-width:380px;padding:32px;display:flex;flex-direction:column;align-items:center;text-align:center}
+#word{max-width:280px;height:auto;overflow:visible}
+.subtitle{font-size:13px;font-weight:500;letter-spacing:-.1px;color:#17171588}
+.progress{width:100%;max-width:260px;margin-top:42px}
+.info{display:flex;justify-content:space-between;font-size:11px;font-weight:500;margin-bottom:12px;color:#171715aa}
+#percent{font-variant-numeric:tabular-nums;font-weight:600}
+.track{position:relative;height:8px;background:#ffffff60;border-radius:100px;overflow:hidden}
+#fill{position:absolute;left:0;top:0;bottom:0;width:0;transition:width .22s ease-out;background:#171715;border-radius:100px;overflow:hidden}
+#fill:before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,#d8ff9988 50%,transparent 80%);animation:shimmer 2.4s ease-in-out infinite}
+#fill:after{content:"";position:absolute;right:0;top:0;bottom:0;width:12px;border-radius:100px;background:#a4bc68;filter:blur(3px);animation:tip 1.8s ease-in-out infinite}
+.note{font-size:11px;color:#17171566;margin-top:24px}
+@keyframes flow1{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(45%,30%) scale(1.2)}}
+@keyframes flow2{0%,100%{transform:translate(0,0) scale(1.1)}50%{transform:translate(-42%,-35%) scale(.9)}}
+@keyframes drift{0%,100%{transform:rotate(-12deg) scale(1)}50%{transform:rotate(15deg) scale(1.12)}}
+@keyframes shimmer{0%{transform:translateX(-110%)}100%{transform:translateX(110%)}}
+@keyframes tip{0%,100%{transform:scaleX(.6);opacity:.55}50%{transform:scaleX(1.4);opacity:1}}
+html:not(.exporting) .mesh,html:not(.exporting) .mesh i,html:not(.exporting) #fill:before,html:not(.exporting) #fill:after{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.mesh,.mesh i,#fill:before,#fill:after{animation:none}#fill{transition:none}}
+</style>
+</head>
+<body>
+<div class="screen">
+<div class="mesh" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="content">
+<svg id="word" viewBox="0 0 360 100" width="100%" fill="#171715" aria-label="Exporting" role="img"></svg>
+<div class="subtitle">Preparing your final video</div>
+<div class="progress">
+<div class="info"><span id="phase">Preparing video</span><span id="percent">0%</span></div>
+<div class="track" role="progressbar" aria-label="Export progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="fill"></div></div>
+</div>
+<div class="note">Please keep the app open</div>
+</div>
+</div>
+<script>
+(()=>{
+const svg=document.getElementById('word'),ns='http://www.w3.org/2000/svg';
+const outlines=[
+'M-15 -25 H15 V-17 H-6 V-9 H11 V-1 H-6 V7 H15 V15 H-15 Z',
+'M-15 -16 H-6 L0 -7 L6 -16 H15 L5 -1 L16 14 H6 L0 5 L-6 14 H-16 L-5 -1 Z',
+'M-15 -16 H-7 V-12 C-4 -16 0 -17 4 -17 C13 -17 17 -10 17 -1 C17 9 11 15 3 15 Q-3 15 -7 11 V26 H-15 Z',
+'M0 -17 C10 -17 17 -10 17 -1 C17 9 10 15 0 15 C-10 15 -17 9 -17 -1 C-17 -10 -10 -17 0 -17 Z',
+'M-10 -16 H-2 V-10 Q3 -18 12 -16 V-8 Q-2 -10 -2 4 V14 H-10 Z',
+'M-5 -25 H4 V-16 H13 V-8 H4 V3 Q4 9 13 5 V13 Q-5 19 -5 4 V-8 H-12 V-16 H-5 Z',
+'M-4 -16 H4 V14 H-4 Z',
+'M-15 -16 H-7 V-11 Q-2 -17 5 -17 C12 -17 15 -12 15 -4 V14 H6 V-3 Q6 -10 0 -9 Q-7 -9 -7 -1 V14 H-15 Z',
+'M7 -16 H15 V12 C15 23 9 28 -2 28 Q-12 28 -17 22 L-12 16 Q-8 20 -2 20 Q7 20 7 11 V10 Q3 15 -4 14 C-13 14 -18 7 -18 -1 C-18 -11 -12 -17 -3 -17 Q3 -17 7 -12 Z'
+];
+const holes={
+2:'M-7 -1 C-7 -6 -4 -10 1 -10 C6 -10 9 -6 9 -1 C9 4 6 8 1 8 C-4 8 -7 4 -7 -1 Z',
+3:'M0 -9 C5 -9 8 -6 8 -1 C8 4 5 7 0 7 C-5 7 -8 4 -8 -1 C-8 -6 -5 -9 0 -9 Z',
+8:'M-9 -1 C-9 -6 -6 -10 -1 -10 C4 -10 7 -6 7 -1 C7 4 4 7 -1 7 C-6 7 -9 4 -9 -1 Z'
+};
+const n=100,scale=.8,radius=4.8,cy=53;
+const tmp=document.createElementNS(ns,'path');tmp.setAttribute('visibility','hidden');svg.appendChild(tmp);
+function sample(d){tmp.setAttribute('d',d);const l=tmp.getTotalLength();return Array.from({length:n},(_,j)=>{const p=tmp.getPointAtLength(j*l/n);return[p.x*scale,p.y*scale]})}
+const letters=outlines.map(sample);
+const inner={};Object.keys(holes).forEach(i=>inner[i]=sample(holes[i]));
+const idot=sample('M0 -28 A4.6 4.6 0 1 1 0 -18.8 A4.6 4.6 0 1 1 0 -28 Z');tmp.remove();
+const glyphs=letters.map(()=>{
+const g=document.createElementNS(ns,'g'),p=document.createElementNS(ns,'path'),e=document.createElementNS(ns,'path');
+p.setAttribute('fill-rule','evenodd');g.append(p,e);svg.appendChild(g);return{g,p,e};
+});
+function center(ps){return[ps.reduce((a,p)=>a+p[0],0)/ps.length,ps.reduce((a,p)=>a+p[1],0)/ps.length]}
+function makeDot(ps){
+const area=ps.reduce((a,p,i)=>{const q=ps[(i+1)%n];return a+p[0]*q[1]-q[0]*p[1]},0);
+const dir=Math.sign(area)||1,[mx,my]=center(ps);let u=0,v=0;
+ps.forEach((p,i)=>{const a=dir*2*Math.PI*i/n,x=p[0]-mx,y=p[1]-my;u+=x*Math.cos(a)+y*Math.sin(a);v+=y*Math.cos(a)-x*Math.sin(a)});
+const phase=Math.atan2(v,u);
+return ps.map((_,i)=>{const a=phase+dir*2*Math.PI*i/n;return[radius*Math.cos(a),radius*Math.sin(a)]})
+}
+const dots=letters.map(makeDot);
+const mix=(a,b,m)=>a+(b-a)*m;
+const clamp=x=>Math.max(0,Math.min(1,x));
+const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
+const bump=x=>x>0&&x<1?Math.sin(Math.PI*x)**2:0;
+const contour=ps=>ps.map((p,i)=>(i?'L':'M')+p[0].toFixed(2)+' '+p[1].toFixed(2)).join(' ')+'Z';
+function render(i,m,b,s){
+const {g,p,e}=glyphs[i],liquid=.08*Math.sin(Math.PI*m);
+const sx=(1-liquid)*(1-.09*b+.21*s),sy=(1+liquid)*(1+.15*b-.19*s);
+const bend=p=>[p[0]*sx,p[1]*sy];
+let d=contour(dots[i].map((p,j)=>bend([mix(p[0],letters[i][j][0],m),mix(p[1],letters[i][j][1],m)])));
+function secondary(ps,k){const [x,y]=center(ps);return contour(ps.map(p=>bend([x*m+(p[0]-x)*k,y*m+(p[1]-y)*k])))}
+if(inner[i]){const k=smooth((m-.25)/.75);if(k>0)d+=secondary(inner[i],k)}
+p.setAttribute('d',d);
+if(i===6){const k=smooth((m-.12)/.88);e.setAttribute('d',k>0?secondary(idot,k):'')}
+g.setAttribute('transform',`translate(${36+i*36} ${cy-7*m-10*b+2*s})`);
+}
+const cycle=4800,stagger=65;
+const fill=document.getElementById('fill'),percent=document.getElementById('percent'),track=document.querySelector('.track');
+function showProgress(p){fill.style.width=p.toFixed(2)+'%';percent.textContent=Math.floor(p)+'%';track.setAttribute('aria-valuenow',Math.floor(p));}
+const phase=document.getElementById('phase');
+window.setExportProgress=(value,label)=>{
+if(Number.isFinite(value))showProgress(100*clamp(value/100));
+if(typeof label==='string')phase.textContent=label;
+};
+function animate(time){
+glyphs.forEach((_,i)=>{
+const t=(time%cycle+cycle-i*stagger)%cycle;
+const m=bump(t/2200);
+const b=bump((t-2320)/940)+.88*bump((t-3590)/940);
+const s=.75*bump((t-2200)/120)+.9*bump((t-3260)/330)+.8*bump((t-4530)/270);
+render(i,m,b,s);
+});
+}
+const firstFrame=1100+stagger*(glyphs.length-1)/2;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+let start,frame;
+function drawFirstFrame(){
+if(reducedMotion.matches)glyphs.forEach((_,i)=>render(i,1,0,0));
+else animate(firstFrame);
+}
+function tick(now){
+if(start===undefined)start=now;
+animate(firstFrame+now-start);
+frame=requestAnimationFrame(tick);
+}
+window.setExporting=active=>{
+const root=document.documentElement;
+if(root.classList.contains('exporting')===active)return;
+root.classList.toggle('exporting',active);
+if(active){
+start=undefined;
+drawFirstFrame();
+if(!reducedMotion.matches)frame=requestAnimationFrame(tick);
+}else if(frame!==undefined){
+cancelAnimationFrame(frame);
+frame=undefined;
+}
+};
+drawFirstFrame();
+})();
+</script>
+</body>
+</html>

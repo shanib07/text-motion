@@ -261,7 +261,7 @@ enum HyperMotionMedia {
         let authorization = status == .notDetermined ? await PHPhotoLibrary.requestAuthorization(for: .addOnly) : status
         try Task.checkCancellation()
         guard authorization == .authorized || authorization == .limited else {
-            throw failure("Allow Text Motion to add to Photos in Settings, or use Share MP4 to save the exported video.")
+            throw failure("Allow Flow Motion to add to Photos in Settings, or share the MP4 to save the exported video.")
         }
         do {
             try await PHPhotoLibrary.shared().performChanges { @Sendable in

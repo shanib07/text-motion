@@ -21,7 +21,7 @@ struct HyperMotionNarration: Codable {
     }
 
     struct Line: Codable, Identifiable {
-        let id = UUID()
+        var id = UUID()
         var text: String
         var start: Double
         var end: Double
@@ -39,7 +39,7 @@ struct HyperMotionNarration: Codable {
         var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    struct Read: Equatable {
+    struct Read: Codable, Equatable {
         let provider: VoiceoverProvider
         let text: String
         let language: String
@@ -349,7 +349,7 @@ struct HyperMotionNarration: Codable {
         // Speech estimates are advisory. Let measured delivery and per-line fitting decide
         // whether an otherwise valid script can be used.
         if let fallback { return fallback }
-        throw HyperMotionPage.Failure(message: "The writing model did not return a usable voiceover script. Generate again or add a line in Edit Audio.")
+        throw HyperMotionPage.Failure(message: "The writing model did not return a usable voiceover script. Tap Voiceover to try again.")
     }
 
     private static func explicitLines(in brief: String) -> [Line] {
@@ -417,11 +417,10 @@ struct HyperMotionNarration: Codable {
 
     private static func ask<Input: Encodable, Answer: Decodable>(_ context: HyperMotionAudio.Context,
         instructions: String, input: Input) async throws -> Answer {
-        guard let key = SceneCredentials.key(for: context.provider) else { throw SceneError.credentials }
         let api = SceneAPI()
         let request = try api.makeAudioRequest(JSONEncoder().encode(input), provider: context.provider,
                                                workspace: context.workspace, instructions: instructions)
-        let reply = try await api.generate(request, key: key)
+        let reply = try await api.generate(request, key: request.authorization())
         try Task.checkCancellation()
         guard let first = reply.firstIndex(of: "{"), let last = reply.lastIndex(of: "}"), first <= last,
               let answer = try? JSONDecoder().decode(Answer.self, from: Data(reply[first...last].utf8)) else {

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Flowmotion — Liquid Ink Loader</title>
+<style>
+  :root { color-scheme: light; background: transparent; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+  body { display: grid; place-items: center; }
+  svg { display: block; width: min(100vw, 100vh); height: auto; overflow: visible; }
+</style>
+</head>
+<body>
+<svg id="loader" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 720" role="img" aria-label="Flowmotion loading">
+  <defs>
+    <linearGradient id="gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E1FA94"/>
+      <stop offset="48%" stop-color="#C8EC77"/>
+      <stop offset="100%" stop-color="#A9D74B"/>
+    </linearGradient>
+  </defs>
+  <g id="tile" transform="translate(360 360) rotate(-30)">
+    <rect id="tileShape" x="-220" y="-220" width="440" height="440" rx="100" fill="url(#gradient)"/>
+  </g>
+  <g transform="translate(360 360) scale(.85) translate(-327 -310)" fill="#171715">
+    <path id="inkA" d="M172 468 L172 307 C172 218 230 152 318 152 L482 152 C461 206 419 231 365 231 L319 231 C275 231 251 258 251 303 L251 468 Z"/>
+    <path id="inkB" d="M303 300 L404 300 C431 300 453 290 474 269 C462 330 420 379 358 379 L303 379 Z"/>
+  </g>
+  <circle id="dotA" cx="70" cy="500" r="16" fill="#BDE966"/>
+  <circle id="dotB" cx="615" cy="140" r="23" fill="#10150B"/>
+</svg>
+<script>
+(() => {
+  'use strict';
+  const svg = document.querySelector('#loader');
+  const ink = [document.querySelector('#inkA'), document.querySelector('#inkB')];
+  const tile = document.querySelector('#tile');
+  const rect = document.querySelector('#tileShape');
+  const original = ink.map(el => el.getAttribute('d'));
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+  const dots = [document.querySelector("#dotA"), document.querySelector("#dotB")];
+  const N = 64, CAP = 12, CX = 327, CY = 310;
+  const clamp = x => Math.min(1, Math.max(0, x));
+  const mix = (a,b,t) => a+(b-a)*t;
+  const smooth = x => {x=clamp(x); return x*x*x*(x*(x*6-15)+10);};
+  const ramp = (t,a,b) => smooth((t-a)/(b-a));
+  const blend = (a,b,t) => [mix(a[0],b[0],t),mix(a[1],b[1],t)];
+  const point = (x,y) => [x,y];
+  const fmt = v => v.toFixed(3);
+  // Both sides of each original silhouette are sampled independently, in
+  // the direction that the corresponding ink ribbon will travel.
+  function sample(d) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg','path');
+    el.setAttribute('d',d);
+    const length = el.getTotalLength();
+    return Array.from({length:N+1},(_,i)=>{
+      const p=el.getPointAtLength(length*i/N);return point(p.x,p.y);
+    });
+  }
+  function closedRibbon(a,b,endCap,startCap) {
+    return [...a,...endCap,...b.slice().reverse(),...startCap];
+  }
+  function flatCap(a,b) {
+    return Array.from({length:CAP},(_,i)=>blend(a,b,(i+1)/(CAP+1)));
+  }
+  function source(aD,bD) {
+    const a=sample(aD),b=sample(bD);
+    return closedRibbon(a,b,flatCap(a[N],b[N]),flatCap(b[0],a[0]));
+  }
+  const sources=[
+    source('M172 468 L172 307 C172 218 230 152 318 152 L482 152',
+           'M251 468 L251 303 C251 258 275 231 319 231 L365 231 C419 231 461 206 482 152'),
+    source('M474 269 C462 330 420 379 358 379 L303 379',
+           'M474 269 C453 290 431 300 404 300 L303 300')
+  ];
+  function ribbon(i, phase, energy) {
+    const start = (i===0?138:345)*DEG + energy*.03*Math.sin(phase+i*1.8);
+    const sweep = ((i===0?183:132)+energy*6*Math.sin(phase+i*Math.PI))*DEG;
+    function frame(u) {
+      const a=start+sweep*u,nx=Math.cos(a),ny=Math.sin(a);
+      const w=(i===0?13:10)*(1+energy*.1*Math.sin(phase-TAU*u+i))*(.82+.18*Math.sin(Math.PI*u));
+      return {p:[CX+194*nx,CY+194*ny],nx,ny,tx:-ny,ty:nx,w};
+    }
+    const a=[],b=[];
+    for(let j=0;j<=N;j++) {
+      const q=frame(j/N);
+      a.push([q.p[0]+q.nx*q.w,q.p[1]+q.ny*q.w]);
+      b.push([q.p[0]-q.nx*q.w,q.p[1]-q.ny*q.w]);
+    }
+    function cap(q,end) {
+      return Array.from({length:CAP},(_,j)=>{
+        const x=Math.PI*(j+1)/(CAP+1),s=end?1:-1;
+        return [q.p[0]+s*q.w*(q.nx*Math.cos(x)+q.tx*Math.sin(x)),q.p[1]+s*q.w*(q.ny*Math.cos(x)+q.ty*Math.sin(x))];
+      });
+    }
+    return closedRibbon(a,b,cap(frame(1),true),cap(frame(0),false));
+  }
+  function rotate(p,a) {
+    const x=p[0]-CX,y=p[1]-CY,c=Math.cos(a),s=Math.sin(a);
+    return [CX+x*c-y*s,CY+x*s+y*c];
+  }
+  function bezierPath(points) {
+    // Closed Catmull–Rom spline converted to cubic Béziers.
+    const n=points.length;
+    let d=`M${fmt(points[0][0])} ${fmt(points[0][1])}`;
+    for(let j=0;j<n;j++) {
+      const p=points[(j+n-1)%n],a=points[j],b=points[(j+1)%n],q=points[(j+2)%n];
+      const c1=[a[0]+(b[0]-p[0])/6,a[1]+(b[1]-p[1])/6];
+      const c2=[b[0]-(q[0]-a[0])/6,b[1]-(q[1]-a[1])/6];
+      d+=`C${fmt(c1[0])} ${fmt(c1[1])} ${fmt(c2[0])} ${fmt(c2[1])} ${fmt(b[0])} ${fmt(b[1])}`;
+    }
+    return d+'Z';
+  }
+  // Two complete circular revolutions, plus eased morph-in and morph-out.
+  const morphIn=2,orbitTime=3.8,morphOut=2.5,hold=.65;
+  const moving=morphIn+2*orbitTime+morphOut,cycle=moving+hold;
+  const minSpeed=.34,edgeVelocity=TAU*minSpeed/orbitTime;
+  function orbitEase(u) {
+    u=clamp(u);
+    return u-(1-minSpeed)*Math.sin(TAU*u)/TAU;
+  }
+  function transition(t,duration) {
+    const u=clamp(t/duration),h=-4*u**3+7*u**4-3*u**5;
+    return Math.PI*smooth(u)+edgeVelocity*duration*h;
+  }
+  function phaseAt(t) {
+    t=Math.max(0,Math.min(moving,t));
+    if(t<morphIn)return transition(t,morphIn);
+    if(t<morphIn+2*orbitTime) {
+      const q=(t-morphIn)/orbitTime,rev=Math.floor(q);
+      return Math.PI+TAU*(rev+orbitEase(q-rev));
+    }
+    return 3*TAU-transition(moving-t,morphOut);
+  }
+  function draw(ms) {
+    const t=(ms/1000)%cycle;
+    const time=Math.max(0,Math.min(moving,t-hold/2));
+    const phase=phaseAt(time);
+    for(let i=0;i<2;i++) {
+      const delay=i*.065;
+      const m=ramp(time,delay,morphIn)*(1-ramp(time,morphIn+2*orbitTime-.12+delay,moving));
+      if(time===0||time===moving) {ink[i].setAttribute('d',original[i]);continue;}
+      const dest=ribbon(i,phase,m);
+      const pts=sources[i].map((p,j)=>rotate(blend(p,dest[j],m),phase));
+      ink[i].setAttribute('d',bezierPath(pts));
+    }
+    // Rotating, floating lime-gradient tile.
+    const q=TAU*t/cycle;
+    const bounce=10*Math.sin(2*q),drift=6*Math.sin(q);
+    const angle=-30+16*Math.sin(2*q-.3)+7*Math.sin(q);
+    const scale=1+.035*Math.sin(2*q+.6);
+    const sx=scale+.018*Math.sin(2*q),sy=scale-.018*Math.sin(2*q);
+    tile.setAttribute('transform',`translate(${fmt(360+drift)} ${fmt(360+bounce)}) rotate(${fmt(angle)}) scale(${fmt(sx)} ${fmt(sy)})`);
+    rect.setAttribute('rx',fmt(100+10*Math.sin(2*q+.6)));
+    // Orbiting dots; all motion is periodic over the same loop.
+    for(let i=0;i<2;i++) {
+      const a=q+(i===0?2.65:-.75)+.13*Math.sin(2*q+i);
+      const r=(i===0?303:310)+6*Math.sin(2*q+i*Math.PI);
+      dots[i].setAttribute('cx',fmt(360+r*Math.cos(a)));
+      dots[i].setAttribute('cy',fmt(360+r*Math.sin(a)));
+      dots[i].setAttribute('r',fmt((i===0?16:23)*(1+.06*Math.sin(2*q+i*Math.PI))));
+    }
+  }
+  // A single clock drives all properties; modulo time makes the loop seamless.
+  // The exact original vector paths are reinstated for the logo hold.
+  let origin;
+  function tick(now) { if(origin===undefined)origin=now; draw(now-origin); requestAnimationFrame(tick); }
+  draw(0);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

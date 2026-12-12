@@ -203,7 +203,7 @@ async function loadHyperMotion(source, assets, libraries, validate) {
                             throw new Error('The HyperMotion canvas is unavailable for export.');
                         }
 
-                        capture = { time: player.currentTime, style: player.style.cssText };
+                        capture = { time: player.currentTime, style: player.style.cssText, controls: player.hasAttribute('controls') };
                         player.pause();
                         player.removeAttribute('controls');
                         // The SwiftUI export controls resize the WebView. Keep the player at a
@@ -225,7 +225,7 @@ async function loadHyperMotion(source, assets, libraries, validate) {
                         if (!capture) return;
                         player.style.cssText = capture.style;
                         player.seek(capture.time);
-                        player.setAttribute('controls', '');
+                        player.toggleAttribute('controls', capture.controls);
                         capture = undefined;
                     },
                 };

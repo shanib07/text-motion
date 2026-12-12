@@ -1,6 +1,6 @@
 # MVP scope
 
-This is the original Paired Mac MVP scope. For the direct iPhone workflow and its supported formats, see the [README](../README.md#run-directly-on-iphone).
+This is the original Paired Mac MVP scope. For the direct iPhone workflow and its supported formats, see the [README](../README.md#run-on-iphone).
 
 Text Motion creates a silent 10-second portrait animation with five numbered storyboard beats. The development build runs as a native SwiftUI app in the Xcode iPhone Simulator. Clean Typography is the single starting style.
 

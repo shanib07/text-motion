@@ -1,7 +1,7 @@
 import Foundation
 
-struct HyperMotionFormat: Equatable {
-    enum AspectRatio: String, CaseIterable {
+struct HyperMotionFormat: Codable, Equatable {
+    enum AspectRatio: String, CaseIterable, Codable {
         case landscape = "16:9"
         case square = "1:1"
         case portrait = "9:16"
@@ -31,7 +31,7 @@ struct HyperMotionPage: Identifiable {
         var errorDescription: String? { message }
     }
 
-    let id = UUID()
+    var id = UUID()
     let source: String
     let requestedFormat: HyperMotionFormat
     let revisionOf: UUID?
@@ -168,7 +168,7 @@ struct HyperMotionPage: Identifiable {
         """
     }
 
-    private static let missingResources = Failure(message: "HyperMotion resources are missing. Rebuild Text Motion after installing the service dependencies.")
+    private static let missingResources = Failure(message: "HyperMotion resources are missing. Rebuild Flow Motion after installing the service dependencies.")
 
     private static func resource(_ name: String) throws -> String {
         guard let url = Bundle.main.url(forResource: name, withExtension: "js") else { throw missingResources }
@@ -181,7 +181,7 @@ struct HyperMotionPage: Identifiable {
          imports: try FullScenePage.bundledModuleURLs())
     }
 
-    static func playerDocument() throws -> String {
+    static func playerDocument(nativeControls: Bool = false) throws -> String {
         let resources = try browserResources.get()
         let policy = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; frame-src about:; base-uri 'none'; form-action 'none'"
         return """
@@ -189,7 +189,7 @@ struct HyperMotionPage: Identifiable {
         <meta http-equiv="Content-Security-Policy" content="\(policy)">
         <style>html,body{margin:0;width:100%;height:100%;background:#111}hyperframes-player{display:block;width:100%;height:100%}</style>
         </head><body>
-        <template id="hyperMotionPlayer"><hyperframes-player controls sandbox-origin="opaque" disable-fullscreen></hyperframes-player></template>
+        <template id="hyperMotionPlayer"><hyperframes-player \(nativeControls ? "" : "controls") sandbox-origin="opaque" disable-fullscreen></hyperframes-player></template>
         <script>\(resources.player)</script>
         <script>\(resources.host)</script>
         </body></html>

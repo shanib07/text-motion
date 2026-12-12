@@ -59,8 +59,8 @@ final class HyperMotionAudio {
         }
     }
 
-    struct Effect: Identifiable {
-        let id = UUID()
+    struct Effect: Codable, Identifiable {
+        var id = UUID()
         var sound: String
         var label: String
         var start: Double
@@ -69,7 +69,7 @@ final class HyperMotionAudio {
         var volume = 0.35
     }
 
-    enum Track: String, Identifiable {
+    enum Track: String, Codable, Identifiable {
         case music = "Music"
         case voiceover = "Voiceover"
 
@@ -77,25 +77,25 @@ final class HyperMotionAudio {
         var defaultVolume: Double { self == .music ? 0.22 : 0.85 }
     }
 
-    struct Recording {
-        let url: URL
+    struct Recording: Codable {
+        var url: URL
         let name: String
         let duration: Double
         var start = 0.0
         var volume: Double
     }
 
-    struct VoiceTake {
-        struct Asset {
-            let url: URL
+    struct VoiceTake: Codable {
+        struct Asset: Codable {
+            var url: URL
             let read: HyperMotionNarration.Read
             let length: Double
             let spoken: ClosedRange<Double>
         }
 
-        struct Clip {
+        struct Clip: Codable {
             let id: UUID
-            let asset: Asset
+            var asset: Asset
             let start: Double
             let sourceStart: Double
             let duration: Double
@@ -120,6 +120,17 @@ final class HyperMotionAudio {
         let effects: [ProposedEffect]
     }
 
+    private struct SavedAudio: Codable {
+        let effects: [Effect]
+        let recordings: [Track: Recording]
+        let duckMusic: Bool
+        let effectsEnabled: Bool
+        let voiceoverEnabled: Bool
+        let narration: HyperMotionNarration?
+        let narrationIDs: [UUID]?
+        let voiceTake: VoiceTake?
+    }
+
     private static let defaultSound = "rensei-granular-button-25"
 
     static let sounds: [Sound] = {
@@ -136,6 +147,10 @@ final class HyperMotionAudio {
     private(set) var duckMusic = true
     private(set) var timeline: Timeline?
     private(set) var isReady = false
+    private(set) var playbackTime = 0.0
+    private(set) var isPlaying = false
+    private(set) var effectsEnabled = true
+    private(set) var voiceoverEnabled = true
     private(set) var isMixing = false
     private(set) var activity: String?
     private(set) var progress: Double?
@@ -162,6 +177,11 @@ final class HyperMotionAudio {
     @ObservationIgnored private var directory: URL?
     @ObservationIgnored private var narrationEdited = false
     @ObservationIgnored private var measuredNarrationFeedback: String?
+    @ObservationIgnored private let projectDirectory: URL?
+
+    init(projectDirectory: URL? = nil) {
+        self.projectDirectory = projectDirectory
+    }
 
     var voiceChoices: [VoiceoverProvider.Voice] {
         (voiceCatalog ?? voiceoverProvider.initialCatalog).available(preferred: preferredVoice)
@@ -169,15 +189,19 @@ final class HyperMotionAudio {
 
     var duration: Double { timeline?.duration ?? 1 }
     var canEdit: Bool { isReady && activity == nil }
-    var canExport: Bool { canEdit && !isMixing && (!hasAudio || mixFile != nil) }
+    var canExport: Bool { canEdit && !isMixing && (!hasEnabledAudio || mixFile != nil) }
+    var isExporting: Bool { progress != nil || activity == "Saving to Photos…" }
     var movieSavedToPhotos: Bool { movie != nil && movie == savedMovie }
     var hasVoiceover: Bool { voiceTake != nil || recordings[.voiceover] != nil }
-    private var hasAudio: Bool { !effects.isEmpty || !recordings.isEmpty || voiceTake != nil }
+    private var hasEnabledAudio: Bool {
+        (effectsEnabled && !effects.isEmpty) || (voiceoverEnabled && hasVoiceover) || recordings[.music] != nil
+    }
 
     func attach(_ view: WKWebView, page: HyperMotionPage, timeline: Timeline) {
+        let isNewPage = self.page?.id != page.id
         let isRevision = page.revisionOf != nil && page.revisionOf == self.page?.id
         let durationChanged = self.timeline?.duration != timeline.duration
-        if self.page?.id != page.id {
+        if isNewPage {
             if isRevision {
                 movie = nil
             } else {
@@ -187,8 +211,14 @@ final class HyperMotionAudio {
         }
         self.timeline = timeline
         self.view = view
+        playbackTime = 0
+        isPlaying = false
         isReady = true
-        if isRevision && durationChanged { refreshMix() }
+        if isNewPage, !isRevision, let projectDirectory {
+            restoreAudio(from: projectDirectory)
+        } else if isRevision && durationChanged {
+            refreshMix()
+        }
     }
 
     func detach(_ view: WKWebView) {
@@ -198,6 +228,7 @@ final class HyperMotionAudio {
         soundtrack?.pause()
         self.view = nil
         isReady = false
+        isPlaying = false
     }
 
     func reset() {
@@ -213,6 +244,8 @@ final class HyperMotionAudio {
         if let directory { try? FileManager.default.removeItem(at: directory) }
         directory = nil
         effects = []
+        effectsEnabled = true
+        voiceoverEnabled = true
         recordings = [:]
         narration = nil
         narrationEdited = false
@@ -222,6 +255,8 @@ final class HyperMotionAudio {
         duckMusic = true
         timeline = nil
         isReady = false
+        playbackTime = 0
+        isPlaying = false
         isMixing = false
         activity = nil
         progress = nil
@@ -234,7 +269,10 @@ final class HyperMotionAudio {
     func cancel() { operation?.cancel() }
 
     func follow(_ view: WKWebView, time: Double, paused: Bool, rate: Double, volume: Double) {
-        guard self.view === view, time.isFinite, rate.isFinite, volume.isFinite, let soundtrack else { return }
+        guard self.view === view, time.isFinite, rate.isFinite, volume.isFinite else { return }
+        playbackTime = time
+        isPlaying = !paused
+        guard let soundtrack else { return }
         guard !paused, progress == nil, time >= 0, time < soundtrack.duration else {
             soundtrack.pause()
             return
@@ -250,6 +288,41 @@ final class HyperMotionAudio {
     func pausePreview() {
         soundtrack?.pause()
         view?.evaluateJavaScript("document.querySelector('hyperframes-player').pause()")
+    }
+
+    func togglePlayback() {
+        guard isReady else { return }
+        if isPlaying {
+            pausePreview()
+        } else {
+            view?.evaluateJavaScript("""
+                (() => {
+                    const player = document.querySelector('hyperframes-player');
+                    if (player.currentTime >= player.duration - 0.025) player.seek(0);
+                    player.play();
+                })();
+                """)
+        }
+    }
+
+    func seekPreview(to time: Double) {
+        guard isReady, time.isFinite else { return }
+        let position = max(0, min(duration, time))
+        playbackTime = position
+        view?.callAsyncJavaScript("document.querySelector('hyperframes-player').seek(time);",
+                                  arguments: ["time": position], in: nil, in: .page, completionHandler: nil)
+    }
+
+    func setEffectsEnabled(_ enabled: Bool) {
+        guard canEdit else { return }
+        effectsEnabled = enabled
+        refreshMix()
+    }
+
+    func setVoiceoverEnabled(_ enabled: Bool) {
+        guard canEdit else { return }
+        voiceoverEnabled = enabled
+        refreshMix()
     }
 
     func listen(to id: String) {
@@ -290,6 +363,7 @@ final class HyperMotionAudio {
                 self.effects = Self.localEffects(for: timeline)
                 self.status = "Used offline effects because AI selection was unavailable."
             }
+            self.effectsEnabled = true
             self.refreshMix()
         }
     }
@@ -352,6 +426,7 @@ final class HyperMotionAudio {
         narrationEdited = true
         measuredNarrationFeedback = nil
         voiceoverStatus = voiceTake == nil ? nil : "Generate Voiceover to apply edits."
+        saveAudio()
     }
 
     func editNarrationLine(_ id: UUID, change: (inout HyperMotionNarration.Line) -> Void) {
@@ -385,6 +460,7 @@ final class HyperMotionAudio {
         narrationEdited = true
         error = nil
         voiceoverStatus = voiceTake == nil ? nil : "Generate Voiceover to apply edits."
+        saveAudio()
     }
 
     func removeNarrationLine(_ id: UUID) {
@@ -393,7 +469,7 @@ final class HyperMotionAudio {
         voiceTake?.clips.removeAll { $0.id == id }
         if voiceTake?.clips.isEmpty == true { voiceTake = nil }
         refreshMix()
-        try? FileManager.default.removeItem(at: removed.asset.url)
+        removeTemporaryRecording(removed.asset.url)
     }
 
     func generateVoiceover() {
@@ -546,22 +622,23 @@ final class HyperMotionAudio {
         voiceTake = VoiceTake(name: "\(provider.rawValue) · \(name)", clips: rendered,
                               volume: previous?.volume ?? imported?.volume ?? Track.voiceover.defaultVolume)
         narration = fitted
+        voiceoverEnabled = true
         refreshMix()
         voiceoverStatus = omitted == 0 ? "Voiceover ready" :
             "Voiceover ready. \(omitted) \(omitted == 1 ? "line needed" : "lines needed") more time."
 
         let retained = Set(rendered.map { $0.asset.url })
         for old in previous?.clips ?? [] where !retained.contains(old.asset.url) {
-            try? FileManager.default.removeItem(at: old.asset.url)
+            removeTemporaryRecording(old.asset.url)
         }
-        if let imported { try? FileManager.default.removeItem(at: imported.url) }
+        if let imported { removeTemporaryRecording(imported.url) }
     }
 
     private func recordSpeech(_ read: HyperMotionNarration.Read, key: String,
                               previous: String?, next: String?) async throws -> VoiceTake.Asset {
         let speech = try await read.provider.speak(read, key: key, previous: previous, next: next)
         try Task.checkCancellation()
-        let target = try workingDirectory().appending(path: "\(UUID().uuidString).wav")
+        let target = try recordingDirectory().appending(path: "\(UUID().uuidString).wav")
         do {
             let wave = speech.audio.withUnsafeBytes { PCM16Wave.wrap($0, sampleRate: VoiceoverProvider.sampleRate, channels: 1) }
             try wave.write(to: target, options: .atomic)
@@ -599,6 +676,7 @@ final class HyperMotionAudio {
         guard canEdit, effects.count < 48,
               let sound = Self.sounds.first(where: { $0.id == Self.defaultSound }) else { return }
         effects.append(Effect(sound: sound.id, label: "Sound effect", start: 0))
+        effectsEnabled = true
         refreshMix()
     }
 
@@ -621,15 +699,18 @@ final class HyperMotionAudio {
             defer { if accessed { source.stopAccessingSecurityScopedResource() } }
             let name = source.lastPathComponent
             let ext = source.pathExtension
-            var target = try self.workingDirectory().appending(path: UUID().uuidString)
+            var target = try self.recordingDirectory().appending(path: UUID().uuidString)
             if !ext.isEmpty { target.appendPathExtension(ext) }
             try FileManager.default.copyItem(at: source, to: target)
             do {
                 let length = try await HyperMotionMedia.audioDuration(target)
                 try Task.checkCancellation()
-                if let previous = self.recordings[track] { try? FileManager.default.removeItem(at: previous.url) }
+                if let previous = self.recordings[track] { self.removeTemporaryRecording(previous.url) }
                 self.recordings[track] = Recording(url: target, name: name, duration: length, volume: track.defaultVolume)
-                if track == .voiceover { self.clearVoiceTake() }
+                if track == .voiceover {
+                    self.clearVoiceTake()
+                    self.voiceoverEnabled = true
+                }
                 self.refreshMix()
             } catch {
                 try? FileManager.default.removeItem(at: target)
@@ -648,7 +729,7 @@ final class HyperMotionAudio {
     func removeRecording(_ track: Track) {
         guard canEdit, let previous = recordings.removeValue(forKey: track) else { return }
         refreshMix()
-        try? FileManager.default.removeItem(at: previous.url)
+        removeTemporaryRecording(previous.url)
     }
 
     func setVoiceTakeVolume(_ volume: Double) {
@@ -667,7 +748,7 @@ final class HyperMotionAudio {
         let clips = voiceTake?.clips ?? []
         voiceTake = nil
         voiceoverStatus = nil
-        for clip in clips { try? FileManager.default.removeItem(at: clip.asset.url) }
+        for clip in clips { removeTemporaryRecording(clip.asset.url) }
     }
 
     func setDuckMusic(_ enabled: Bool) {
@@ -678,8 +759,9 @@ final class HyperMotionAudio {
 
     func reportImportError(_ error: any Error) { self.error = error.localizedDescription }
 
-    func export(quality: HyperMotionMedia.ExportQuality) {
-        guard canExport, let page, let window = view?.window, let timeline else { return }
+    @discardableResult
+    func export(quality: HyperMotionMedia.ExportQuality) -> Bool {
+        guard canExport, let page, let window = view?.window, let timeline else { return false }
         stopAudition()
         pausePreview()
         progress = 0
@@ -688,7 +770,7 @@ final class HyperMotionAudio {
             defer { if self.page?.id == page.id { self.progress = nil } }
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let output = folder.appending(path: "Text Motion.mp4")
+            let output = folder.appending(path: "Flow Motion.mp4")
             do {
                 let canvas = CGSize(width: timeline.width, height: timeline.height)
                 try await HyperMotionWebView.capture(page, canvas: canvas, in: window) { captureView in
@@ -708,6 +790,7 @@ final class HyperMotionAudio {
             try await HyperMotionMedia.saveToPhotos(output)
             if self.movie == output { self.savedMovie = output }
         }
+        return true
     }
 
     private func begin(_ label: String, pageID: UUID, work: @escaping @MainActor () async throws -> Void) {
@@ -734,9 +817,69 @@ final class HyperMotionAudio {
         return url
     }
 
-    private func refreshMix() {
+    private func recordingDirectory() throws -> URL {
+        guard let projectDirectory else { return try workingDirectory() }
+        try FileManager.default.createDirectory(at: projectDirectory, withIntermediateDirectories: true)
+        return projectDirectory
+    }
+
+    private func removeTemporaryRecording(_ url: URL) {
+        if projectDirectory == nil { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private func restoreAudio(from directory: URL) {
+        let url = directory.appending(path: "mix.plist")
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            let saved = try PropertyListDecoder().decode(SavedAudio.self, from: Data(contentsOf: url))
+            effects = saved.effects
+            duckMusic = saved.duckMusic
+            effectsEnabled = saved.effectsEnabled
+            voiceoverEnabled = saved.voiceoverEnabled
+            narration = saved.narration
+            if let ids = saved.narrationIDs, let count = narration?.lines.count, ids.count == count {
+                for index in ids.indices { narration?.lines[index].id = ids[index] }
+            }
+            recordings = saved.recordings.mapValues { recording in
+                var recording = recording
+                recording.url = directory.appending(path: recording.url.lastPathComponent)
+                return recording
+            }
+            voiceTake = saved.voiceTake
+            for index in voiceTake?.clips.indices ?? 0..<0 {
+                guard let name = voiceTake?.clips[index].asset.url.lastPathComponent else { continue }
+                voiceTake?.clips[index].asset.url = directory.appending(path: name)
+            }
+            refreshMix(save: false)
+        } catch {
+            self.error = "The saved audio mix could not be opened."
+        }
+    }
+
+    private func saveAudio() {
+        guard projectDirectory != nil else { return }
+        do {
+            let directory = try recordingDirectory()
+            let saved = SavedAudio(effects: effects, recordings: recordings, duckMusic: duckMusic,
+                                   effectsEnabled: effectsEnabled, voiceoverEnabled: voiceoverEnabled,
+                                   narration: narration, narrationIDs: narration?.lines.map(\.id), voiceTake: voiceTake)
+            try PropertyListEncoder().encode(saved).write(to: directory.appending(path: "mix.plist"), options: .atomic)
+            let retained = Set(recordings.values.map { $0.url.lastPathComponent }
+                               + (voiceTake?.clips ?? []).map { $0.asset.url.lastPathComponent })
+            let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            for file in files where UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil
+                && !retained.contains(file.lastPathComponent) {
+                try? FileManager.default.removeItem(at: file)
+            }
+        } catch {
+            self.error = "The audio changes could not be saved."
+        }
+    }
+
+    private func refreshMix(save: Bool = true) {
         movie = nil
         error = nil
+        if save { saveAudio() }
         mixTask?.cancel()
         let id = UUID()
         mixID = id
@@ -744,8 +887,8 @@ final class HyperMotionAudio {
         soundtrack = nil
         if let mixFile { try? FileManager.default.removeItem(at: mixFile) }
         mixFile = nil
-        isMixing = hasAudio
-        guard hasAudio else { return }
+        isMixing = hasEnabledAudio
+        guard hasEnabledAudio else { return }
 
         let length = duration
         let tracks = tracksForMix()
@@ -786,17 +929,17 @@ final class HyperMotionAudio {
     }
 
     private func tracksForMix() -> [HyperMotionMedia.Clip] {
-        let effects = effects.compactMap { effect -> HyperMotionMedia.Clip? in
+        let effects = (effectsEnabled ? effects : []).compactMap { effect -> HyperMotionMedia.Clip? in
             guard let sound = Self.sounds.first(where: { $0.id == effect.sound }), let url = sound.url else { return nil }
             let length = min(effect.duration ?? sound.duration, sound.duration - effect.sourceStart)
             return .init(url: url, start: effect.start, sourceStart: effect.sourceStart,
                          duration: length, volume: effect.volume, track: nil)
         }
-        let imported = recordings.map { track, file in
+        let imported = recordings.filter { $0.key != .voiceover || voiceoverEnabled }.map { track, file in
             HyperMotionMedia.Clip(url: file.url, start: file.start, sourceStart: 0,
                                   duration: file.duration, volume: file.volume, track: track)
         }
-        let speech = voiceTake.map { take in
+        let speech = (voiceoverEnabled ? voiceTake : nil).map { take in
             take.clips.map {
                 HyperMotionMedia.Clip(url: $0.asset.url, start: $0.start, sourceStart: $0.sourceStart,
                                       duration: $0.duration, volume: take.volume, track: .voiceover, rate: $0.rate)
@@ -852,11 +995,10 @@ final class HyperMotionAudio {
         When notes are present, return the complete revised list and preserve any effects the notes
         do not change. Return at most 48 effects.
         """
-        guard let key = SceneCredentials.key(for: context.provider) else { throw SceneError.credentials }
         let api = SceneAPI()
         let request = try api.makeAudioRequest(JSONEncoder().encode(input), provider: context.provider,
                                                workspace: context.workspace, instructions: instructions)
-        let answer = try await api.generate(request, key: key)
+        let answer = try await api.generate(request, key: request.authorization())
         try Task.checkCancellation()
         guard let first = answer.firstIndex(of: "{"), let last = answer.lastIndex(of: "}"), first <= last else {
             throw HyperMotionPage.Failure(message: "The AI did not return a usable effects list.")

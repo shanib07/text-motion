@@ -4,9 +4,12 @@ import WebKit
 struct HyperMotionWebView: UIViewRepresentable {
     let page: HyperMotionPage
     let audio: HyperMotionAudio
+    var nativeControls = false
     let onResult: @MainActor (Result<Void, any Error>) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(page: page, validate: false, audio: audio, onResult: onResult) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(page: page, validate: false, nativeControls: nativeControls, audio: audio, onResult: onResult)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let view = context.coordinator.makeView()
@@ -59,6 +62,33 @@ struct HyperMotionWebView: UIViewRepresentable {
     }
 
     @MainActor
+    static func thumbnail(_ page: HyperMotionPage, in window: UIWindow) async throws -> Data {
+        var image: UIImage?
+        try await capture(page, canvas: CGSize(width: page.requestedFormat.width, height: page.requestedFormat.height),
+                          in: window) { view in
+            let result = try await view.callAsyncJavaScript("""
+                const rect = await window.hyperMotionCapture.begin();
+                const player = document.querySelector('hyperframes-player');
+                await window.hyperMotionCapture.frame(player.duration * 0.45);
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                return rect;
+                """, contentWorld: .page)
+            guard let rect = result as? [String: Double], let x = rect["x"], let y = rect["y"],
+                  let width = rect["width"], let height = rect["height"], width > 0, height > 0 else {
+                throw HyperMotionPage.Failure(message: "The preview frame could not be captured.")
+            }
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = CGRect(x: x, y: y, width: width, height: height)
+            configuration.snapshotWidth = NSNumber(value: min(540 / max(1, view.traitCollection.displayScale), width))
+            image = try await view.takeSnapshot(configuration: configuration)
+        }
+        guard let data = image?.jpegData(compressionQuality: 0.84) else {
+            throw HyperMotionPage.Failure(message: "The preview image could not be saved.")
+        }
+        return data
+    }
+
+    @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private static let rules = """
         [
@@ -69,6 +99,7 @@ struct HyperMotionWebView: UIViewRepresentable {
         """
         let page: HyperMotionPage
         let validate: Bool
+        let nativeControls: Bool
         var onResult: @MainActor (Result<Void, any Error>) -> Void
         private weak var audio: HyperMotionAudio?
         private var task: Task<Void, Never>?
@@ -77,10 +108,11 @@ struct HyperMotionWebView: UIViewRepresentable {
         private var allowComposition = false
         private var finished = false
 
-        init(page: HyperMotionPage, validate: Bool, audio: HyperMotionAudio? = nil,
+        init(page: HyperMotionPage, validate: Bool, nativeControls: Bool = false, audio: HyperMotionAudio? = nil,
              onResult: @escaping @MainActor (Result<Void, any Error>) -> Void) {
             self.page = page
             self.validate = validate
+            self.nativeControls = nativeControls
             self.audio = audio
             self.onResult = onResult
         }
@@ -118,7 +150,7 @@ struct HyperMotionWebView: UIViewRepresentable {
             }
             task = Task {
                 do {
-                    let document = try HyperMotionPage.playerDocument()
+                    let document = try HyperMotionPage.playerDocument(nativeControls: nativeControls)
                     guard let list = try await WKContentRuleListStore.default()
                         .compileContentRuleList(forIdentifier: "text-motion-hypermotion-offline", encodedContentRuleList: Self.rules)
                     else {
@@ -190,6 +222,10 @@ struct HyperMotionWebView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
             audio?.detach(view)
+            if finished, audio != nil {
+                onResult(.failure(HyperMotionPage.Failure(message: "The offline player stopped. Try reloading the preview.")))
+                return
+            }
             fail("The offline HyperFrames browser stopped while running the composition.")
         }
 

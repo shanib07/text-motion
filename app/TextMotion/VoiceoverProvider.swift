@@ -1,6 +1,6 @@
 import Foundation
 
-enum VoiceoverProvider: String, CaseIterable, Identifiable {
+enum VoiceoverProvider: String, CaseIterable, Codable, Identifiable {
     case elevenLabs = "ElevenLabs"
     case cartesia = "Cartesia"
 

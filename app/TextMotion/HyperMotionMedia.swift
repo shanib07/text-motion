@@ -1,9 +1,29 @@
 import AVFoundation
+import Photos
 import UIKit
 import WebKit
 
 @MainActor
 enum HyperMotionMedia {
+    enum ExportQuality: String, CaseIterable {
+        case hd = "1080p"
+        case uhd = "4K"
+
+        var videoBitRate: Int { self == .uhd ? 40_000_000 : 12_000_000 }
+
+        func dimensions(for timeline: HyperMotionAudio.Timeline) -> (width: Int, height: Int) {
+            let size = self == .uhd ? (long: 3840, short: 2160) : (long: 1920, short: 1080)
+            let portrait = timeline.height > timeline.width
+            let maxWidth = portrait ? size.short : size.long
+            let maxHeight = portrait ? size.long : size.short
+            let scale = min(Double(maxWidth) / Double(timeline.width), Double(maxHeight) / Double(timeline.height))
+            // H.264 encodes 4:2:0 video with even dimensions.
+            let width = max(2, Int((Double(timeline.width) * scale / 2).rounded()) * 2)
+            let height = max(2, Int((Double(timeline.height) * scale / 2).rounded()) * 2)
+            return (width, height)
+        }
+    }
+
     struct Clip {
         let url: URL
         let start: Double
@@ -14,8 +34,6 @@ enum HyperMotionMedia {
         var rate = 1.0
     }
 
-    private static let width = 1080
-    private static let height = 1920
     private static let fps: Int32 = 30
     private static let mixSampleRate: UInt32 = 48_000
     private static let mixChannels: UInt16 = 2
@@ -125,7 +143,9 @@ enum HyperMotionMedia {
         // The preview and writer share the same zero-based PCM mix. Each buffer's
         // presentation time determines its position, including silence before a clip.
         let frameBytes = Int(mixChannels) * MemoryLayout<Int16>.size
-        let frames = Int((duration * Double(mixSampleRate)).rounded())
+        guard let frames = Int(exactly: (duration * Double(mixSampleRate)).rounded()) else {
+            throw failure("The composition is too long to mix its audio.")
+        }
         var pcm = Data(count: frames * frameBytes)
         while let sample = stream.copyNextSampleBuffer() {
             try Task.checkCancellation()
@@ -149,8 +169,14 @@ enum HyperMotionMedia {
         try wave.write(to: output, options: .atomic)
     }
 
-    static func writeMovie(from view: WKWebView, duration: Double, audio: URL?, to output: URL,
+    static func writeMovie(from view: WKWebView, timeline: HyperMotionAudio.Timeline, quality: ExportQuality,
+                           audio: URL?, to output: URL,
                            progress: (Double) -> Void) async throws {
+        let end = CMTime(seconds: timeline.duration, preferredTimescale: 60_000)
+        guard end.isNumeric, end > .zero,
+              let frameCount = Int(exactly: ceil(timeline.duration * Double(fps))) else {
+            throw failure("The composition duration cannot be exported.")
+        }
         defer { view.evaluateJavaScript("window.hyperMotionCapture?.end()") }
         let result = try await view.callAsyncJavaScript("return window.hyperMotionCapture.begin();", contentWorld: .page)
         guard let rect = result as? [String: Double], let x = rect["x"], let y = rect["y"],
@@ -159,6 +185,7 @@ enum HyperMotionMedia {
         }
         let crop = CGRect(x: x, y: y, width: w, height: h).intersection(view.bounds)
         guard crop.width >= 1, crop.height >= 1 else { throw failure("The preview is outside the visible player.") }
+        let (width, height) = quality.dimensions(for: timeline)
         let config = WKSnapshotConfiguration()
         config.rect = crop
         config.snapshotWidth = NSNumber(value: Double(width) / max(1, view.traitCollection.displayScale))
@@ -170,7 +197,7 @@ enum HyperMotionMedia {
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: 12_000_000,
+                AVVideoAverageBitRateKey: quality.videoBitRate,
                 AVVideoExpectedSourceFrameRateKey: fps,
             ],
         ])
@@ -193,8 +220,6 @@ enum HyperMotionMedia {
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
-        let frameCount = Int((duration * Double(fps)).rounded())
-        let end = CMTime(value: Int64(frameCount), timescale: fps)
         let encoding = MovieEncodingProgress()
         let audioTask: Task<Void, Error>?
         if let soundtrack {
@@ -226,6 +251,22 @@ enum HyperMotionMedia {
         await writer.finishWriting()
         try Task.checkCancellation()
         guard writer.status == .completed else { throw writer.error ?? failure("The video encoder did not finish.") }
+    }
+
+    static func saveToPhotos(_ movie: URL) async throws {
+        let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        let authorization = status == .notDetermined ? await PHPhotoLibrary.requestAuthorization(for: .addOnly) : status
+        try Task.checkCancellation()
+        guard authorization == .authorized || authorization == .limited else {
+            throw failure("Allow Text Motion to add to Photos in Settings, or use Share MP4 to save the exported video.")
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges { @Sendable in
+                PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: movie, options: nil)
+            }
+        } catch {
+            throw failure("Could not save the video to Photos. \(error.localizedDescription)")
+        }
     }
 
     @MainActor
@@ -290,6 +331,8 @@ enum HyperMotionMedia {
         guard let pool = adaptor.pixelBufferPool,
               CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer) == kCVReturnSuccess,
               let pixelBuffer, let cgImage = image.cgImage else { throw failure("Could not capture an animation frame.") }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
         let context = CGContext(data: CVPixelBufferGetBaseAddress(pixelBuffer), width: width, height: height,
                                 bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),

@@ -4,12 +4,8 @@ function prepareHyperMotion(source, assets, libraries) {
     const compositions = [...doc.querySelectorAll("[data-composition-id]")];
     const roots = compositions.filter(element => !element.parentElement?.closest("[data-composition-id]"));
     const root = roots[0];
-    const duration = Number(root?.getAttribute("data-duration"));
-    if (roots.length !== 1 || !root.getAttribute("data-composition-id")?.trim() ||
-        !root.hasAttribute("data-start") || Number(root.getAttribute("data-start")) !== 0 ||
-        Number(root.getAttribute("data-width")) !== 1080 || Number(root.getAttribute("data-height")) !== 1920 ||
-        !Number.isFinite(duration) || duration < 1 || duration > 20) {
-        throw new Error("Expected one 1080 × 1920 HyperFrames root starting at 0 with a 1–20 second duration.");
+    if (roots.length !== 1 || !root.getAttribute("data-composition-id")?.trim()) {
+        throw new Error("Expected one top-level HyperFrames composition with a data-composition-id.");
     }
     if (doc.querySelector("base, link, iframe, frame, object, embed, form, meta[http-equiv], script[src], script[type=importmap], [data-composition-src], [srcset]")) {
         throw new Error("Use inline compositions, scripts and styles with the bundled libraries.");
@@ -56,6 +52,15 @@ function prepareHyperMotion(source, assets, libraries) {
         script(libraries.gsap),
         script(libraries.runtime)
     );
+    const dimension = (name, fallback) => {
+        const value = Math.round(Number(root.getAttribute(name)));
+        return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+    };
+    return { doc, root, width: dimension("data-width", 1920), height: dimension("data-height", 1080),
+        html: "<!doctype html>" + doc.documentElement.outerHTML };
+}
+
+function inspectHyperMotionTimeline(doc, root, duration) {
     let cues = [];
     try {
         const authored = JSON.parse(doc.querySelector('script#text-motion-audio-cues[type="application/json"]')?.textContent || '[]');
@@ -74,7 +79,8 @@ function prepareHyperMotion(source, assets, libraries) {
             cues.push({ time, label: (child.id || child.getAttribute('data-composition-id') || 'Scene change').slice(0, 100) });
             if (cues.length >= 12) break;
         }
-        if (!cues.length) cues = [{ time: 0.08, label: 'Opening' }, { time: duration * 0.8, label: 'Final reveal' }];
+        if (!cues.length) cues = [{ time: Math.min(0.08, duration * 0.1), label: 'Opening' },
+            { time: duration * 0.8, label: 'Final reveal' }];
     }
     const textNodes = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const onScreenCopy = new Set();
@@ -101,19 +107,22 @@ function prepareHyperMotion(source, assets, libraries) {
             text, start, end: length > 0 ? Math.min(duration, start + length) : null,
         });
     }
-    return { html: "<!doctype html>" + doc.documentElement.outerHTML,
-        timeline: { duration, cues: cues.sort((a, b) => a.time - b.time), onScreenCopy: [...onScreenCopy],
-            timedCopy: [...timedCopy.values()].sort((a, b) => a.start - b.start) } };
+    return { cues: cues.sort((a, b) => a.time - b.time), onScreenCopy: [...onScreenCopy],
+        timedCopy: [...timedCopy.values()].sort((a, b) => a.start - b.start) };
 }
 
 async function loadHyperMotion(source, assets, libraries, validate) {
     const page = prepareHyperMotion(source, assets, libraries);
-    const player = document.querySelector("hyperframes-player");
+    const template = document.getElementById("hyperMotionPlayer");
+    const player = document.importNode(template.content.firstElementChild, true);
+    player.setAttribute("width", String(page.width));
+    player.setAttribute("height", String(page.height));
     const controller = new AbortController();
     const options = { signal: controller.signal };
     let rejectPlayback;
     const playbackFailure = new Promise((_, reject) => { rejectPlayback = reject; });
     let runtimeReady;
+    let phase = "starting the composition runtime";
     const runtime = new Promise(resolve => { runtimeReady = resolve; });
     const seek = (time, signal, tolerance = 0.018) => new Promise((resolve, reject) => {
         const complete = error => {
@@ -141,6 +150,7 @@ async function loadHyperMotion(source, assets, libraries, validate) {
         if (event.data?.source === "text-motion-hypermotion") {
             rejectPlayback(new Error(event.data.diagnostic));
         } else if (event.data?.source === "hf-preview" && event.data.type === "ready") {
+            phase = "loading composition metadata";
             runtimeReady();
         }
     }, options);
@@ -152,7 +162,7 @@ async function loadHyperMotion(source, assets, libraries, validate) {
 
     let timer;
     const deadline = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("The HyperFrames player did not finish loading or seeking.")), 12000);
+        timer = setTimeout(() => reject(new Error(`The HyperFrames player timed out while ${phase}.`)), 12000);
     });
     try {
         const playback = async () => {
@@ -161,13 +171,16 @@ async function loadHyperMotion(source, assets, libraries, validate) {
             });
             // The player's metadata can be ready before its iframe accepts seek commands.
             player.setAttribute("srcdoc", page.html);
+            template.replaceWith(player);
             await Promise.all([playerReady, runtime]);
-            const duration = page.timeline.duration;
-            if (!Number.isFinite(player.duration) || Math.abs(player.duration - duration) > 0.05) {
-                throw new Error("The HyperFrames timeline duration does not match the composition.");
+            phase = "seeking the timeline";
+            const duration = player.duration;
+            if (!Number.isFinite(duration) || duration <= 0) {
+                throw new Error("The HyperFrames composition has no playable duration.");
             }
             if (validate) {
-                for (const time of [0.1, duration / 2, duration - 0.1, 0]) {
+                const inset = Math.min(0.1, duration / 4);
+                for (const time of [inset, duration / 2, duration - inset, 0]) {
                     await seek(time, controller.signal, 0.06);
                 }
             } else {
@@ -196,7 +209,12 @@ async function loadHyperMotion(source, assets, libraries, validate) {
                     },
                 };
             }
-            return page.timeline;
+            return {
+                duration,
+                width: player.iframeElement.offsetWidth || page.width,
+                height: player.iframeElement.offsetHeight || page.height,
+                ...inspectHyperMotionTimeline(page.doc, page.root, duration),
+            };
         };
         return await Promise.race([playback(), playbackFailure, deadline]);
     } finally {

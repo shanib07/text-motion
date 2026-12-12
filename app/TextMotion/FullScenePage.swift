@@ -35,8 +35,8 @@ enum FullScenePage {
     static func instructions(for generation: SceneGeneration, hasTransparentAssets: Bool) throws -> String {
         let style = String(decoding: try resource("style-rules", "md"), as: UTF8.self)
         switch generation {
-        case .hyperMotion:
-            return try HyperMotionPage.instructions.get()
+        case .hyperMotion(let format, _, _):
+            return try HyperMotionPage.instructions(for: format)
         case .storyboard, .revision:
             let puppetGuidance = hasTransparentAssets
                 ? "Set puppetAsset only for articulated movement of a supplied transparent character. Use its zero-based index and show that same asset in the still."

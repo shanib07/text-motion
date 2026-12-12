@@ -24,6 +24,8 @@ final class HyperMotionAudio {
     }
 
     struct Timeline: Decodable {
+        let width: Int
+        let height: Int
         let duration: Double
         let cues: [Cue]
         let onScreenCopy: [String]?
@@ -138,6 +140,7 @@ final class HyperMotionAudio {
     private(set) var activity: String?
     private(set) var progress: Double?
     private(set) var movie: URL?
+    private var savedMovie: URL?
     private(set) var error: String?
     private(set) var status: String?
     private(set) var voiceoverProvider = VoiceoverProvider.selected
@@ -167,17 +170,25 @@ final class HyperMotionAudio {
     var duration: Double { timeline?.duration ?? 1 }
     var canEdit: Bool { isReady && activity == nil }
     var canExport: Bool { canEdit && !isMixing && (!hasAudio || mixFile != nil) }
+    var movieSavedToPhotos: Bool { movie != nil && movie == savedMovie }
     var hasVoiceover: Bool { voiceTake != nil || recordings[.voiceover] != nil }
     private var hasAudio: Bool { !effects.isEmpty || !recordings.isEmpty || voiceTake != nil }
 
     func attach(_ view: WKWebView, page: HyperMotionPage, timeline: Timeline) {
+        let isRevision = page.revisionOf != nil && page.revisionOf == self.page?.id
+        let durationChanged = self.timeline?.duration != timeline.duration
         if self.page?.id != page.id {
-            reset()
+            if isRevision {
+                movie = nil
+            } else {
+                reset()
+            }
             self.page = page
         }
         self.timeline = timeline
         self.view = view
         isReady = true
+        if isRevision && durationChanged { refreshMix() }
     }
 
     func detach(_ view: WKWebView) {
@@ -215,6 +226,7 @@ final class HyperMotionAudio {
         activity = nil
         progress = nil
         movie = nil
+        savedMovie = nil
         error = nil
         status = nil
     }
@@ -414,7 +426,7 @@ final class HyperMotionAudio {
             do {
                 try await self.renderVoiceover(draft, provider: provider, key: key, context: page.audioContext)
             } catch let fit as ReadTooLong {
-                if !self.narrationEdited, draft.lines.allSatisfy({ !$0.verbatim && !$0.timingLocked }) {
+                if !self.narrationEdited, draft.lines.allSatisfy({ !$0.verbatim }) {
                     let actual = fit.actual.formatted(.number.precision(.fractionLength(1)))
                     let available = fit.available.formatted(.number.precision(.fractionLength(1)))
                     self.measuredNarrationFeedback = "The recording for line \(fit.line) needed \(actual)s and had \(available)s available. Replan with shorter phrases."
@@ -445,6 +457,8 @@ final class HyperMotionAudio {
         let previous = voiceTake
         let cached = Dictionary(uniqueKeysWithValues: (previous?.clips ?? []).map { ($0.id, $0.asset) })
         var rendered: [VoiceTake.Clip] = []
+        var spokenLines: [HyperMotionNarration.Line] = []
+        var firstOverflow: ReadTooLong?
         var created = Set<URL>()
         defer {
             let keep = Set((voiceTake?.clips ?? []).map { $0.asset.url })
@@ -480,26 +494,61 @@ final class HyperMotionAudio {
             do {
                 placed = try await prepare(line)
             } catch let fit as ReadTooLong where !line.verbatim {
+                let original = line
+                var measured = fit
+                if let compact = line.compactText, compact != line.spokenText, !compact.isEmpty {
+                    var alternate = line
+                    alternate.text = compact
+                    alternate.compactText = nil
+                    activity = "Recording concise line \(index + 1)…"
+                    do {
+                        let take = try await prepare(alternate)
+                        alternate.end = take.1
+                        spokenLines.append(alternate)
+                        rendered.append(take.0)
+                        continue
+                    } catch let overflow as ReadTooLong {
+                        line = alternate
+                        measured = overflow
+                    }
+                }
                 activity = "Shortening line \(index + 1)…"
-                guard let shorter = try await fitted.shorten(line, context: context, readingLength: fit.actual,
-                                                             available: fit.available) else { throw fit }
+                guard let shorter = try await fitted.shorten(line, context: context, readingLength: measured.actual,
+                                                             available: measured.available) else {
+                    if firstOverflow == nil { firstOverflow = measured }
+                    continue
+                }
                 line = shorter
+                if line.spokenText == original.spokenText {
+                    if firstOverflow == nil { firstOverflow = measured }
+                    continue
+                }
                 activity = "Recording shorter line \(index + 1)…"
-                placed = try await prepare(line)
+                do {
+                    placed = try await prepare(line)
+                } catch let overflow as ReadTooLong {
+                    if firstOverflow == nil { firstOverflow = overflow }
+                    continue
+                }
             }
             line.end = placed.end
             fitted.lines[index] = line
+            spokenLines.append(line)
             rendered.append(placed.clip)
         }
 
         try Task.checkCancellation()
+        if rendered.isEmpty, let firstOverflow { throw firstOverflow }
+        let omitted = fitted.lines.count - spokenLines.count
+        fitted.lines = spokenLines
         let imported = recordings.removeValue(forKey: .voiceover)
         let name = voiceChoices.first(where: { $0.id == draft.voiceID })?.name ?? "Voiceover"
         voiceTake = VoiceTake(name: "\(provider.rawValue) · \(name)", clips: rendered,
                               volume: previous?.volume ?? imported?.volume ?? Track.voiceover.defaultVolume)
         narration = fitted
         refreshMix()
-        voiceoverStatus = "Voiceover ready"
+        voiceoverStatus = omitted == 0 ? "Voiceover ready" :
+            "Voiceover ready. \(omitted) \(omitted == 1 ? "line needed" : "lines needed") more time."
 
         let retained = Set(rendered.map { $0.asset.url })
         for old in previous?.clips ?? [] where !retained.contains(old.asset.url) {
@@ -629,28 +678,31 @@ final class HyperMotionAudio {
 
     func reportImportError(_ error: any Error) { self.error = error.localizedDescription }
 
-    func export() {
-        guard canExport, let page, let view else { return }
+    func export(quality: HyperMotionMedia.ExportQuality) {
+        guard canExport, let page, let view, let timeline else { return }
         stopAudition()
         pausePreview()
-        movie = nil
         progress = 0
         let audio = mixFile
-        begin("Exporting MP4…", pageID: page.id) {
+        begin("Exporting \(quality.rawValue) MP4…", pageID: page.id) {
             defer { if self.page?.id == page.id { self.progress = nil } }
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let output = folder.appending(path: "Text Motion.mp4")
             do {
-                try await HyperMotionMedia.writeMovie(from: view, duration: self.duration, audio: audio, to: output) {
+                try await HyperMotionMedia.writeMovie(from: view, timeline: timeline, quality: quality, audio: audio, to: output) {
                     self.progress = $0
                 }
                 try Task.checkCancellation()
-                self.movie = output
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 throw error
             }
+            self.movie = output
+            self.progress = nil
+            self.activity = "Saving to Photos…"
+            try await HyperMotionMedia.saveToPhotos(output)
+            if self.movie == output { self.savedMovie = output }
         }
     }
 

@@ -469,6 +469,7 @@ final class MockFlowTests: XCTestCase {
 
         let play = app.webViews.buttons["Play"]
         XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["HyperMotion preview format"].label, "1080 × 1920 · 10 s")
         XCTAssertTrue(app.staticTexts["Request token usage"].label.contains("16,800 total"))
         play.tap()
         let pause = app.webViews.buttons["Pause"]
@@ -479,8 +480,103 @@ final class MockFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy HTML"].exists)
     }
 
+    func testHyperMotionRevisesTheFullPlayableHTMLAndRepairsTheRevision() throws {
+        let app = try openPlayground(brief: "HyperMotion revision fixture \(UUID().uuidString.prefix(6))", provider: "xkiroQwen")
+        app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+        let exactCopy = app.textViews["Playground exact copy"]
+        exactCopy.tap()
+        exactCopy.typeText("Café  Motion\nMake it clear.")
+        app.buttons["Done"].tap()
+        app.buttons["Generate HyperMotion"].tap()
+
+        let play = app.webViews.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+        let generateAudio = app.buttons["Generate Audio"]
+        waitUntil(generateAudio, predicate: "enabled == true", timeout: 10)
+        generateAudio.tap()
+        XCTAssertTrue(app.staticTexts["Effects ready"].waitForExistence(timeout: 20))
+
+        func requestChanges(_ text: String) {
+            app.buttons["Request Changes"].tap()
+            let notes = app.textViews["Revision notes"]
+            XCTAssertTrue(notes.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Submit Changes"].isEnabled)
+            notes.tap()
+            notes.typeText(text)
+            app.buttons["Submit Changes"].tap()
+        }
+
+        let panels = app.segmentedControls["Run panel"]
+        requestChanges("Change the closing copy to “Make it vivid.”")
+        XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Effects ready"].exists)
+        panels.buttons["HTML"].tap()
+        XCTAssertTrue(app.staticTexts["Raw HTML source"].label.contains("Make it vivid."))
+        panels.buttons["Preview"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        requestChanges("Make the accent blue.")
+        XCTAssertTrue(app.staticTexts["Playground error"].waitForExistence(timeout: 30), app.debugDescription)
+        panels.buttons["Preview"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 15), "Keep the previous playable version after a failed edit")
+        panels.buttons["Answer"].tap()
+        app.buttons["Repair & Retry"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Generation token total"].label.contains("4 requests"))
+        panels.buttons["HTML"].tap()
+        let revised = app.staticTexts["Raw HTML source"].label
+        XCTAssertTrue(revised.contains("Make it vivid."))
+        XCTAssertTrue(revised.contains("#486bff"))
+    }
+
+    func testHyperMotionPlaysReturnedFormatAndExportsBothQualities() throws {
+        for (name, ratio, size) in [("landscape", "16:9", "1920 × 1080"), ("square", "1:1", "1080 × 1080")] {
+            let app = try openPlayground(brief: "HyperMotion \(name) export fixture \(UUID().uuidString.prefix(6)). Ignore the app settings and make a 99-second portrait video.",
+                                         provider: "xkiroQwen")
+            app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+            let panels = app.segmentedControls["Run panel"]
+            app.buttons["Inspect Request"].tap()
+            panels.buttons["Input"].tap()
+
+            let ratios = app.segmentedControls["HyperMotion aspect ratio"]
+            XCTAssertTrue(ratios.buttons["9:16"].isSelected)
+            ratios.buttons[ratio].tap()
+            let durationSlider = app.sliders["HyperMotion duration"]
+            durationSlider.adjust(toNormalizedSliderPosition: name == "landscape" ? 0 : 0.5)
+            let selectedDuration = try XCTUnwrap(durationSlider.value as? String)
+            let duration = try XCTUnwrap(Int(selectedDuration.split(separator: " ").first ?? ""))
+            if name == "landscape" { XCTAssertEqual(duration, 6) }
+            else { XCTAssertTrue((7...39).contains(duration)) }
+
+            panels.buttons["Request"].tap()
+            app.buttons["Inspect Updated Request"].tap()
+            let request = app.staticTexts["Request source"]
+            XCTAssertTrue(request.waitForExistence(timeout: 10))
+            XCTAssertTrue(request.label.contains("Required app settings: \(ratio), \(size) pixels, exactly \(duration) seconds."))
+            app.buttons["Generate HyperMotion"].tap()
+
+            let play = app.webViews.buttons["Play"]
+            XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+            XCTAssertFalse(app.buttons["Repair & Retry"].exists)
+            panels.buttons["Input"].tap()
+            ratios.buttons["9:16"].tap()
+            panels.buttons["Preview"].tap()
+            let preview = app.staticTexts["HyperMotion preview format"]
+            XCTAssertTrue(preview.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertEqual(preview.label, name == "landscape" ? "1920 × 1080 · 6 s" : "1080 × 1920 · 5.5 s")
+            let export = app.buttons["Export MP4"]
+            waitUntil(export, predicate: "enabled == true", timeout: 15)
+            export.tap()
+            XCTAssertTrue(app.buttons["1080p"].exists)
+            XCTAssertTrue(app.buttons["4K"].exists)
+            app.buttons[name == "landscape" ? "1080p" : "4K"].tap()
+            waitForHyperMotionPhotosExport(app, timeout: 120)
+            XCTAssertTrue(export.exists)
+            app.terminate()
+        }
+    }
+
     func testHyperMotionGeneratesEditsAndExportsAudio() throws {
-        let app = try openPlayground(brief: "HyperMotion audio fixture \(UUID().uuidString.prefix(6))", provider: "xkiroQwen")
+        let app = try openPlayground(brief: "HyperMotion audio fixture \(UUID().uuidString.prefix(6))", provider: "qwen")
         app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
         app.buttons["Generate HyperMotion"].tap()
         let generate = app.buttons["Generate Audio"]
@@ -514,13 +610,13 @@ final class MockFlowTests: XCTestCase {
         let export = app.buttons["Export MP4"]
         waitUntil(export, predicate: "enabled == true", timeout: 30)
         export.tap()
-        let share = app.buttons["Share MP4"]
-        XCTAssertTrue(share.waitForExistence(timeout: 150), app.debugDescription)
+        app.buttons["1080p"].tap()
+        waitForHyperMotionPhotosExport(app, timeout: 150)
     }
 
     func testHyperMotionGeneratesVoiceoverFromPreviewAfterEmptyDraft() throws {
         let app = try openPlayground(brief: "HyperMotion originally silent Hindi voiceover fixture \(UUID().uuidString.prefix(6))",
-                                     provider: "xkiroQwen", voiceover: true)
+                                     provider: "qwen", voiceover: true)
         app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
         app.buttons["Generate HyperMotion"].tap()
         let generate = app.buttons["Generate Voiceover"]
@@ -539,7 +635,8 @@ final class MockFlowTests: XCTestCase {
         let export = app.buttons["Export MP4"]
         waitUntil(export, predicate: "enabled == true", timeout: 25)
         export.tap()
-        XCTAssertTrue(app.buttons["Share MP4"].waitForExistence(timeout: 150), app.debugDescription)
+        app.buttons["1080p"].tap()
+        waitForHyperMotionPhotosExport(app, timeout: 150)
     }
 
     func testHyperMotionGeneratesEffectsWithoutVoiceover() throws {
@@ -580,6 +677,27 @@ final class MockFlowTests: XCTestCase {
             lastLine: "Oxygen is released.", lastWindow: "7.65s–9.20s · Calm")
     }
 
+    func testHyperMotionPlansVoiceoverAtBothRuntimeLimits() throws {
+        for length in ["short", "long"] {
+            let app = try openPlayground(brief: "Cartesia \(length) slot fixture \(UUID().uuidString.prefix(6)).",
+                                         provider: "xkiroQwen", voiceover: true, usesCartesia: true)
+            app.segmentedControls["Generation step"].buttons["HyperMotion"].tap()
+            app.sliders["HyperMotion duration"].adjust(toNormalizedSliderPosition: length == "long" ? 1 : 0)
+            app.buttons["Generate HyperMotion"].tap()
+            let generate = app.buttons["Generate Voiceover"]
+            waitUntil(generate, predicate: "enabled == true", timeout: 35)
+            generate.tap()
+            XCTAssertTrue(app.staticTexts["Voiceover ready"].waitForExistence(timeout: 20), app.debugDescription)
+            app.buttons["Edit Audio"].tap()
+            XCTAssertTrue(app.staticTexts["Take a breath."].exists, app.debugDescription)
+            let last = app.staticTexts["Ready to focus."]
+            if !last.exists { app.swipeUp() }
+            XCTAssertTrue(last.exists, app.debugDescription)
+            if length == "long" { XCTAssertTrue(app.staticTexts["37.10s–39.60s · Calm"].exists, app.debugDescription) }
+            app.terminate()
+        }
+    }
+
     private func verifyCartesiaVoiceover(brief: String, firstLine: String, firstWindow: String,
                                         lastLine: String, lastWindow: String) throws {
         let app = try openPlayground(brief: brief, provider: "xkiroQwen", voiceover: true, usesCartesia: true)
@@ -604,9 +722,22 @@ final class MockFlowTests: XCTestCase {
         let export = app.buttons["Export MP4"]
         waitUntil(export, predicate: "enabled == true", timeout: 25)
         export.tap()
-        let completion = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label == %@ OR identifier == %@", "Share MP4", "HyperMotion audio error")).firstMatch
-        XCTAssertTrue(completion.waitForExistence(timeout: 75), app.debugDescription)
+        app.buttons["1080p"].tap()
+        waitForHyperMotionPhotosExport(app, timeout: 75)
+    }
+
+    private func waitForHyperMotionPhotosExport(_ app: XCUIApplication, timeout: TimeInterval) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let photosPrompt = springboard.alerts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Photos")).firstMatch
+        let allow = photosPrompt.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
+        let saved = app.staticTexts["Saved to Photos"]
+        let error = app.staticTexts["HyperMotion audio error"]
+        let deadline = Date.now.addingTimeInterval(timeout)
+        while Date.now < deadline && app.state != .notRunning {
+            if saved.waitForExistence(timeout: 1) || error.exists { break }
+            if allow.exists { allow.tap() }
+        }
+        XCTAssertTrue(saved.exists, app.debugDescription)
         XCTAssertTrue(app.buttons["Share MP4"].exists, app.debugDescription)
     }
 
@@ -637,7 +768,7 @@ final class MockFlowTests: XCTestCase {
             XCTAssertTrue(repair.waitForExistence(timeout: 30), app.debugDescription)
             let diagnostic = app.staticTexts["Playground error"].label
             if issue == "bad root" {
-                XCTAssertTrue(diagnostic.contains("1080 × 1920 HyperFrames root"), diagnostic)
+                XCTAssertTrue(diagnostic.contains("one top-level HyperFrames composition"), diagnostic)
             } else {
                 XCTAssertTrue(diagnostic.contains("fixture motion failed") || diagnostic.contains("A composition script failed"), diagnostic)
             }

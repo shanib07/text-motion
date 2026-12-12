@@ -5,6 +5,7 @@ struct HyperMotionAudioView: View {
     let audio: HyperMotionAudio
     @State private var showingEditor = false
     @State private var showingVoiceoverSetup = false
+    @State private var showingExportOptions = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -33,14 +34,18 @@ struct HyperMotionAudioView: View {
                     .buttonStyle(MotionButtonStyle(primary: false))
                     .disabled(!audio.canEdit)
 
-                    if let movie = audio.movie {
-                        ShareLink(item: movie) { Label("Share MP4", systemImage: "square.and.arrow.up") }
-                            .buttonStyle(MotionButtonStyle())
-                    } else {
-                        Button("Export MP4", systemImage: "film", action: audio.export)
-                            .buttonStyle(MotionButtonStyle())
-                            .disabled(!audio.canExport)
+                    Button("Export MP4", systemImage: "film") { showingExportOptions = true }
+                        .buttonStyle(MotionButtonStyle(primary: audio.movie == nil))
+                        .disabled(!audio.canExport)
+                }
+                if let movie = audio.movie {
+                    if audio.movieSavedToPhotos {
+                        Label("Saved to Photos", systemImage: "checkmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
+                    ShareLink(item: movie) { Label("Share MP4", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(MotionButtonStyle())
                 }
                 if audio.isMixing {
                     ProgressView("Updating mix…").font(.footnote)
@@ -51,6 +56,11 @@ struct HyperMotionAudioView: View {
             }
             if let error = audio.error {
                 Text(error).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("HyperMotion audio error")
+            }
+        }
+        .confirmationDialog("Export MP4", isPresented: $showingExportOptions, titleVisibility: .visible) {
+            ForEach(HyperMotionMedia.ExportQuality.allCases, id: \.self) { quality in
+                Button(quality.rawValue) { audio.export(quality: quality) }
             }
         }
         .sheet(isPresented: $showingEditor, onDismiss: audio.stopAudition) {

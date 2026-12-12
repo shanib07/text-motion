@@ -209,7 +209,13 @@ enum SceneGeneration {
     case storyboard
     case revision(SceneStoryboard, notes: String)
     case animation(approved: SceneStoryboard, repair: SceneRepair? = nil)
-    case hyperMotion(repair: SceneRepair? = nil)
+    case hyperMotion(format: HyperMotionFormat, revision: HyperMotionRevision? = nil, repair: SceneRepair? = nil)
+}
+
+struct HyperMotionRevision {
+    let basePageID: UUID
+    let currentHTML: String
+    let notes: String
 }
 
 struct SceneRepair {
@@ -288,10 +294,14 @@ struct SceneAPI {
                 data["previousHtml"] = repair.previousSource
                 data["diagnostics"] = repair.diagnostic
             }
-        case .hyperMotion(let repair):
+        case .hyperMotion(_, let revision, let repair):
             data["assets"] = inputs.attachments.enumerated().map { index, asset in
                 ["index": index, "name": asset.name, "hasTransparency": asset.hasTransparency,
                  "path": HyperMotionPage.assetPath(index)] as [String: Any]
+            }
+            if let revision {
+                data["currentHtml"] = revision.currentHTML
+                data["revisionNotes"] = revision.notes
             }
             if let repair {
                 data["previousHtml"] = repair.previousSource
@@ -335,7 +345,7 @@ struct SceneAPI {
         case .qwen:
             guard Self.isWorkspace(workspace) else { throw SceneError.invalidWorkspace }
             url = URL(string: "https://\(workspace).ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions")
-            body = ["model": "qwen4-max", "enable_thinking": true,
+            body = ["model": audio ? "qwen3.8-max" : "qwen4-max", "enable_thinking": !audio,
                     "stream": true, "stream_options": ["include_usage": true]]
         case .xkiroQwen:
             url = URL(string: "https://api.xkiro.com/v1/chat/completions")
@@ -351,10 +361,7 @@ struct SceneAPI {
         #endif
         guard let url else { throw SceneError.invalidWorkspace }
 
-        if audio {
-            if provider == .qwen { body["enable_thinking"] = false }
-            if provider == .xkiroQwen { body.removeValue(forKey: "reasoning_effort") }
-        }
+        if audio && provider == .xkiroQwen { body.removeValue(forKey: "reasoning_effort") }
         body["messages"] = [
             ["role": "system", "content": instructions],
             ["role": "user", "content": content]

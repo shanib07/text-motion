@@ -86,7 +86,7 @@ struct HyperMotionWebView: UIViewRepresentable {
             }
             task = Task {
                 do {
-                    let resources = try HyperMotionPage.browserResources.get()
+                    let document = try HyperMotionPage.playerDocument()
                     guard let list = try await WKContentRuleListStore.default()
                         .compileContentRuleList(forIdentifier: "text-motion-hypermotion-offline", encodedContentRuleList: Self.rules)
                     else {
@@ -96,7 +96,7 @@ struct HyperMotionWebView: UIViewRepresentable {
                     guard !Task.isCancelled, !finished else { return }
                     view.configuration.userContentController.add(list)
                     allowShell = true
-                    if view.loadHTMLString(resources.shell, baseURL: nil) == nil {
+                    if view.loadHTMLString(document, baseURL: nil) == nil {
                         fail("HyperMotion could not load the player.")
                     }
                 } catch {

@@ -1,6 +1,6 @@
 # Current state
 
-Last updated December 11, 2026. The direct iPhone workflow and the Paired Mac service are available.
+Last updated December 12, 2026. The direct iPhone workflow and the Paired Mac service are available.
 
 ## Direct iPhone workflow and token usage
 
@@ -11,6 +11,14 @@ The direct workflow passed seven iPhone Simulator tests with a local provider fi
 The iPhone now validates storyboard times and SVG stills before approval. It compiles required Forma geometry and samples animation frames in an offline WebView before enabling preview or sharing. Retry requests carry the failure diagnostic and the prior output when it fits the repair request. The Forma compiler accepts the reported `metalness` spelling in generated material calls by translating it to `metallic`. Playground exposes the full storyboard and animation system prompts for editing, with independent save/reset controls and the approved storyboard passed into animation requests.
 
 On December 8, all 22 service tests passed. Four targeted iPhone 17 Pro Simulator tests passed with a local provider fixture across separate runs, covering a storyboard timing repair, a Canvas gradient error at 2.5 seconds, Forma recovery, uncapped Qwen request fields, editable Playground prompts, and approval of a revised storyboard. The original NOIR answer compiled and passed the offline Chrome scene check at 1080 × 1920, 25 fps and 10 seconds. Qwen4 Max sends `enable_thinking: true` without app-set `thinking_budget`, `max_completion_tokens`, or `max_tokens`; provider/account defaults and the documented timeouts still apply. [Reproduce the generation repair checks](testing.md#direct-iphone-workflow)
+
+## HyperMotion output settings
+
+Playground sends the selected 16:9, 1:1, or 9:16 canvas and 6–40 second duration in the system prompt. The player uses the returned composition's dimensions and runtime. **Export MP4** offers 1080p and 4K at the same aspect ratio and runtime as the preview. [HyperMotion simulator setup](testing.md#hypermotion-on-iphone)
+
+The local provider fixture returned a 5.5-second portrait composition for a square request. It played and exported in 4K at 2160 × 3840 with 165 frames. The same test verified a 1080p landscape export at 1920 × 1080, 6 seconds, and 180 frames. The audio export and repair checks also passed on iPhone Simulator.
+
+HyperMotion now saves completed exports directly to Photos with add-only permission. The simulator photo library contained both the 1080p landscape export and the 4K portrait export after the UI test.
 
 ## Workspace
 

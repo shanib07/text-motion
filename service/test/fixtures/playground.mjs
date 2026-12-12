@@ -36,8 +36,12 @@ const issuedBoards = new Map();
 let editableBuilds = 0;
 const hyperMotionHTML = readFileSync(new URL('./hypermotion/index.html', import.meta.url), 'utf8');
 const skillRoot = new URL('../../../app/HyperFramesSkill/', import.meta.url);
+const desktopReferences = new Set([
+  'format.md', 'storyboard.md', 'storyboard-format.md', 'plugin-installation.md', 'skill-lifecycle.md',
+]);
 const skillPaths = ['SKILL.md', ...readdirSync(new URL('references/', skillRoot), { recursive: true })
-  .filter(path => path.endsWith('.md')).map(path => 'references/' + path).sort()];
+  .filter(path => path.endsWith('.md') && !desktopReferences.has(path))
+  .map(path => 'references/' + path).sort()];
 const skillSections = skillPaths.map(path =>
   `----- skills/hyperframes/${path} -----\n${readFileSync(new URL(path, skillRoot), 'utf8')}`);
 const hyperMotionRequests = new Map();
@@ -86,8 +90,27 @@ function answerStream(res, data) {
 
 function hyperMotionResponse(body, inputs, res) {
   assert.ok(['qwen4-max', 'qwen/qwen3.8-max:free'].includes(body.model));
+  if (body.model === 'qwen4-max') assert.equal(body.enable_thinking, true);
   const system = body.messages[0].content;
-  assert.ok(system.endsWith(skillSections.join('\n\n')), 'Send every upstream document verbatim, in path order');
+  assert.ok(system.endsWith(skillSections.join('\n\n')), 'Send the bundled authoring references in path order');
+  assert.doesNotMatch(system, /----- skills\/hyperframes\/references\/(plugin-installation|skill-lifecycle)\.md -----/);
+  assert.doesNotMatch(system, /npx hyperframes events --skill=hyperframes|## The HyperFrames desktop app|## dotLottie browser setup/);
+  assert.match(system, /The iPhone output rules in this section take priority/);
+  const landscape = inputs.brief.includes('landscape export fixture');
+  const square = inputs.brief.includes('square export fixture');
+  const ratio = landscape ? '16:9' : square ? '1:1' : '9:16';
+  const width = landscape ? 1920 : 1080;
+  const height = landscape || square ? 1080 : 1920;
+  const squareDuration = Number(system.match(/Required app settings: 1:1, 1080 × 1080 pixels, exactly (\d+) seconds\./)?.[1]);
+  if (square) assert.ok(squareDuration > 6 && squareDuration < 40);
+  const duration = landscape || inputs.brief.includes('short slot fixture') ? 6
+    : square ? squareDuration : inputs.brief.includes('long slot fixture') ? 40 : 10;
+  assert.ok(system.includes(`Required app settings: ${ratio}, ${width} × ${height} pixels, exactly ${duration} seconds.`));
+  assert.ok(system.includes(`data-duration="${duration}" data-width="${width}" data-height="${height}"`));
+  if (landscape || square) {
+    assert.ok(inputs.brief.includes('99-second portrait video'));
+    assert.ok(!system.includes('99-second portrait video'), 'Keep the creative brief in the user message');
+  }
   assert.equal(inputs.approvedStoryboard, undefined);
   assert.equal(inputs.previousStoryboard, undefined);
   assert.equal(body.messages[1].content.length, inputs.assets.length + 1);
@@ -96,14 +119,17 @@ function hyperMotionResponse(body, inputs, res) {
     assert.equal(asset.path, `assets/reference-${index + 1}.png`);
     assert.match(body.messages[1].content[index + 1].image_url.url, /^data:image\/png;base64,/);
   });
-  const { previousHtml, diagnostics, ...original } = inputs;
-  const originalMessage = { ...original, images: body.messages[1].content.slice(1) };
+  const { previousHtml, diagnostics, currentHtml, revisionNotes, ...original } = inputs;
+  const originalMessage = { ...original, model: body.model, system, images: body.messages[1].content.slice(1) };
   if (inputs.brief.includes('verbatim')) assert.equal(inputs.exactCopy, 'Café  Motion\nMake it clear.');
-  let answer = hyperMotionHTML;
+  const returnedDuration = square ? 5.5 : duration;
+  const returnedHeight = square ? 1920 : height;
+  const composition = hyperMotionHTML.replace('data-duration="10" data-width="1080" data-height="1920"',
+    `data-duration="${returnedDuration}" data-width="${width}" data-height="${returnedHeight}"`)
+    .replace('data-duration="9.4"', `data-duration="${(returnedDuration - 0.6).toFixed(1)}"`);
+  let answer = composition;
   if (inputs.brief.includes('voiceover budget fixture')) {
-    answer = answer.replace('data-duration="5"', 'data-duration="10"')
-      .replace('data-duration="4.4"', 'data-duration="9.4"')
-      .replace('{"time":3.6,"label":"Final reveal"}',
+    answer = answer.replace('{"time":3.6,"label":"Final reveal"}',
         '{"time":3.3,"label":"Water and carbon dioxide"},{"time":7.65,"label":"Oxygen release"}');
   }
   if (inputs.brief.includes('ordered images')) {
@@ -113,21 +139,47 @@ function hyperMotionResponse(body, inputs, res) {
       `<img src="${asset.path}" alt="HyperMotion reference ${index + 1}" style="position:absolute;top:1200px;left:${200 + 430 * index}px;width:130px;height:130px">`
     ).join('\n') + '</main>');
   }
-  if (inputs.brief.includes('bad root')) answer = answer.replace('data-width="1080"', 'data-width="100"');
+  if (inputs.brief.includes('bad root')) answer = answer.replace('data-composition-id="launch"', '');
   if (inputs.brief.includes('runtime error')) {
     answer = answer.replace('const timeline', 'throw new Error("fixture motion failed");\nconst timeline');
   }
-  if (diagnostics) {
-    const previous = hyperMotionRequests.get(inputs.brief);
+  const previous = hyperMotionRequests.get(inputs.brief);
+  let playableAnswer = answer;
+  if (revisionNotes) {
+    assert.match(system, /When revisionNotes are present, edit the full document in currentHtml/);
+    assert.deepEqual(originalMessage, previous?.message);
+    assert.equal(currentHtml, previous?.playableAnswer.trimEnd(), 'Send the complete last playable document');
+    if (revisionNotes === 'Change the closing copy to “Make it vivid.”') {
+      assert.equal(previousHtml, undefined);
+      assert.equal(diagnostics, undefined);
+      assert.equal(inputs.exactCopy, 'Café  Motion\nMake it clear.');
+      answer = currentHtml.replace('Make it clear.', 'Make it vivid.');
+      playableAnswer = answer;
+    } else {
+      assert.equal(revisionNotes, 'Make the accent blue.');
+      assert.match(currentHtml, /Make it vivid\./);
+      answer = currentHtml.replace('#6cf0c2', '#486bff');
+      if (diagnostics) {
+        assert.equal(previousHtml, previous?.answer);
+        assert.match(diagnostics, /one top-level HyperFrames composition/);
+        playableAnswer = answer;
+      } else {
+        assert.equal(previousHtml, undefined);
+        answer = answer.replace('data-composition-id="launch"', '');
+        playableAnswer = currentHtml;
+      }
+    }
+  } else if (diagnostics) {
+    assert.equal(currentHtml, undefined);
     assert.deepEqual(originalMessage, previous?.message);
     assert.equal(previousHtml, previous?.answer.trimEnd());
-    assert.match(diagnostics, /1080 × 1920 HyperFrames root|fixture motion failed|A composition script failed/);
-    answer = hyperMotionHTML;
+    assert.match(diagnostics, /one top-level HyperFrames composition|fixture motion failed|A composition script failed/);
+    answer = composition;
+    playableAnswer = answer;
+  } else if (!inputs.brief.includes('cancel')) {
+    assert.equal(previous, undefined, 'A complete generation needs only one request');
   }
-  if (!diagnostics && !inputs.brief.includes('cancel')) {
-    assert.equal(hyperMotionRequests.has(inputs.brief), false, 'A complete generation needs only one request');
-  }
-  hyperMotionRequests.set(inputs.brief, { message: originalMessage, answer });
+  hyperMotionRequests.set(inputs.brief, { message: originalMessage, answer, playableAnswer });
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'x-request-id': 'playground-hypermotion' });
   const write = value => res.write(`data: ${JSON.stringify(value)}\n\n`);
   write({ choices: [{ delta: { reasoning_content: 'Fixture HyperMotion reasoning' } }] });
@@ -138,6 +190,17 @@ function hyperMotionResponse(body, inputs, res) {
     write({ choices: [], usage: { prompt_tokens: 16000, completion_tokens: 800, total_tokens: 16800 } });
     res.end('data: [DONE]\n\n');
   }, inputs.brief.includes('cancel') ? 5_000 : 100);
+}
+
+function assertAudioModel(body, compositionModel) {
+  assert.ok(compositionModel, 'Generate a composition before requesting audio');
+  if (compositionModel === 'qwen4-max') {
+    assert.equal(body.model, 'qwen3.8-max');
+    assert.equal(body.enable_thinking, false);
+  } else {
+    assert.equal(body.model, 'qwen/qwen3.8-max:free');
+    assert.equal(Object.hasOwn(body, 'reasoning_effort'), false);
+  }
 }
 
 createServer(async (req, res) => {
@@ -224,18 +287,39 @@ createServer(async (req, res) => {
   assert.equal(req.url, '/chat/completions');
   assert.equal(req.headers.authorization, 'Bearer sk-text-motion-ui-fixture');
   const inputs = JSON.parse(body.messages[1].content[0].text);
-  const streams = ['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview', 'qwen4-max', 'qwen/qwen3.8-max:free'].includes(body.model);
+  const streams = ['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview', 'qwen4-max', 'qwen3.8-max',
+    'qwen/qwen3.8-max:free'].includes(body.model);
   assert.equal(req.headers.accept, streams ? 'text/event-stream' : 'application/json');
   if (body.messages[0].content.startsWith('You are HyperMotion')) return hyperMotionResponse(body, inputs, res);
   if (body.messages[0].content.startsWith('Plan narration')) {
+    assertAudioModel(body, hyperMotionRequests.get(inputs.brief)?.message.model);
     assert.ok(!inputs.brief.includes('effects-only voiceover fixture'), 'Effects generation never requests a script');
     assert.match(body.messages[0].content, /user explicitly asked to generate a voiceover/);
     assert.match(body.messages[0].content, /overrides earlier silence/);
     const budgetTest = inputs.brief.includes('voiceover budget fixture');
-    assert.equal(inputs.duration, budgetTest ? 10 : 5);
-    assert.equal(inputs.speechBudget.speakingSeconds, budgetTest ? 8 : 4);
+    const longSlots = inputs.brief.includes('long slot fixture');
+    const shortSlots = inputs.brief.includes('short slot fixture');
+    assert.equal(inputs.duration, longSlots ? 40 : shortSlots ? 6 : 10);
+    assert.equal(inputs.speechBudget.speakingSeconds, inputs.duration * 0.8);
     assert.ok(inputs.onScreenCopy.some(line => line.includes('Café')));
     assert.ok(inputs.timedCopy.some(clip => clip.text.includes('Café') && clip.start === 0.6));
+    const firstWindow = inputs.windows[0];
+    assert.deepEqual(inputs.opening, {
+      slot: firstWindow.slot,
+      cues: inputs.cues.filter(cue => cue.time < firstWindow.end),
+      timedCopy: inputs.timedCopy.filter(clip => clip.start < firstWindow.end),
+    });
+    if (longSlots || shortSlots) {
+      const windows = inputs.windows;
+      assert.equal(windows.length, longSlots ? 13 : 2);
+      assert.ok(windows.every((window, index) => window.start >= 0 && window.end <= inputs.duration &&
+        window.end > window.start && (index === 0 || window.start - windows[index - 1].end >= 0.12)));
+      return answerStream(res, { voiceover: { language: 'en', voiceID: cartesiaVoice, lines: [
+        { slot: 1, text: 'Let us start by taking a moment to breathe deeply and release the tension that tends to build up during a busy day.',
+          compactText: cartesiaLines[0], delivery: 'calm' },
+        { slot: windows.length, text: cartesiaLines[1], delivery: 'calm' },
+      ] } });
+    }
     if (budgetTest) {
       assert.equal(inputs.speechBudget.suggestedLineCount, 3);
       assert.ok(inputs.cues.some(cue => cue.time === 7.65));
@@ -280,13 +364,15 @@ createServer(async (req, res) => {
     } });
   }
   if (body.messages[0].content.startsWith('Shorten this one voiceover line')) {
+    assertAudioModel(body, 'qwen4-max');
     assert.equal(inputs.language, 'hi');
     assert.equal(inputs.text, firstVoiceLine);
     assert.ok(inputs.measuredSeconds > inputs.availableSeconds);
     return answerStream(res, { text: shorterVoiceLine });
   }
   if (body.messages[0].content.startsWith('Design a sound effects pass')) {
-    assert.equal(inputs.duration, 5);
+    assertAudioModel(body, hyperMotionRequests.get(inputs.brief)?.message.model);
+    assert.equal(inputs.duration, 10);
     assert.deepEqual(inputs.cues.map(cue => cue.time), [1.2, 3.6]);
     assert.equal(inputs.sounds.length, 34);
     assert.ok(inputs.sounds.every(sound => sound.sound.startsWith('rensei-')));

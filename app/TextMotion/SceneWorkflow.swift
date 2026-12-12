@@ -20,6 +20,12 @@ final class SceneWorkflow {
         }
     }
 
+    private struct HyperMotionDraft {
+        let context: RequestContext
+        let format: HyperMotionFormat
+        var revision: HyperMotionRevision?
+    }
+
     private(set) var storyboardRun: SceneRun?
     private(set) var animationRun: SceneRun?
     private(set) var hyperMotionRun: SceneRun?
@@ -32,13 +38,19 @@ final class SceneWorkflow {
     private var hyperMotionTokenTotals = SceneTokenTotals()
     private(set) var draftRequests: [SceneStage: String] = [:]
     @ObservationIgnored private var context: RequestContext?
-    @ObservationIgnored private var hyperMotionContext: RequestContext?
+    @ObservationIgnored private var hyperMotionDraft: HyperMotionDraft?
     @ObservationIgnored private var board: SceneStoryboard?
     @ObservationIgnored private var storyboardGeneration = SceneGeneration.storyboard
     @ObservationIgnored private var systemPrompts: [SceneStage: String] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
 
     var isBusy: Bool { activeStage != nil }
+    var hyperMotionRequestFormat: HyperMotionFormat? { hyperMotionDraft?.format }
+    var isHyperMotionRevision: Bool { hyperMotionDraft?.revision != nil }
+    var canRetryHyperMotionRevision: Bool {
+        guard let revision = hyperMotionDraft?.revision else { return false }
+        return hyperMotionPage?.id == revision.basePageID
+    }
 
     var storyboardSoundEvents: [SceneSound.Event] {
         board?.shots.map { SceneSound.Event(t: $0.start, name: "shot", sound: nil) } ?? []
@@ -56,19 +68,32 @@ final class SceneWorkflow {
         stage == .hyperMotion ? hyperMotionTokenTotals : tokenTotals
     }
 
-    func hyperMotion(inputs: ProjectInputs, provider: SceneProvider, workspace: String, send: Bool) {
+    func hyperMotion(inputs: ProjectInputs, provider: SceneProvider, workspace: String, format: HyperMotionFormat, send: Bool) {
         guard !isBusy, provider.supportsHyperMotion else { return }
         let context = RequestContext(inputs: inputs, provider: provider, workspace: workspace)
-        hyperMotionContext = context
+        hyperMotionDraft = HyperMotionDraft(context: context, format: format)
         hyperMotionTokenTotals = SceneTokenTotals()
-        perform(.hyperMotion, generation: .hyperMotion(), context: context, send: send)
+        perform(.hyperMotion, generation: .hyperMotion(format: format), context: context, send: send)
+    }
+
+    func reviseHyperMotion(_ notes: String, displayedID: UUID) {
+        guard !isBusy, let page = hyperMotionPage, page.id == displayedID else { return }
+        let notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !notes.isEmpty else { return }
+        let inputs = ProjectInputs(brief: page.audioContext.brief, exactCopy: page.audioContext.exactCopy,
+                                   attachments: page.attachments)
+        let context = RequestContext(inputs: inputs, provider: page.audioContext.provider, workspace: page.audioContext.workspace)
+        let revision = HyperMotionRevision(basePageID: page.id, currentHTML: page.source, notes: notes)
+        hyperMotionDraft = HyperMotionDraft(context: context, format: page.requestedFormat, revision: revision)
+        sendHyperMotionRequest()
     }
 
     func sendHyperMotionRequest(repair: Bool = false) {
-        guard !isBusy, let context = hyperMotionContext else { return }
+        guard !isBusy, let draft = hyperMotionDraft, draft.revision == nil || canRetryHyperMotionRevision else { return }
         let fix = repair ? hyperMotionRun?.hyperMotionRepair : nil
         guard !repair || fix != nil else { return }
-        perform(.hyperMotion, generation: .hyperMotion(repair: fix), context: context)
+        perform(.hyperMotion, generation: .hyperMotion(format: draft.format, revision: draft.revision, repair: fix),
+                context: draft.context)
     }
 
     func editPrompt(for stage: SceneStage) throws -> (prompt: String, bundled: String)? {
@@ -240,11 +265,12 @@ final class SceneWorkflow {
                 try Task.checkCancellation()
                 scene = try FullScenePage.save(artifact)
                 current.state = "Ready to preview"
-            case .hyperMotion:
+            case .hyperMotion(let format, let revision, _):
                 current.html = try FullScenePage.extractHTML(current.answer)
                 current.state = "Checking HyperFrames playback"
                 set(current, for: stage)
-                let page = HyperMotionPage(source: current.html, attachments: context.inputs.attachments,
+                let page = HyperMotionPage(source: current.html, requestedFormat: format, revisionOf: revision?.basePageID,
+                    attachments: context.inputs.attachments,
                     audioContext: .init(provider: context.provider, workspace: context.workspace,
                                         brief: context.inputs.brief, exactCopy: context.inputs.exactCopy))
                 try await HyperMotionWebView.validate(page)

@@ -37,7 +37,11 @@ The uncapped Qwen assertion means only that Text Motion does not add a token bud
 
 ## HyperMotion on iPhone
 
-Use the same loopback fixture and simulator test environment above. The HyperMotion tests verify the verbatim upstream context and user copy, one-call generation, local playback and seeking, validation failures, repair, and cancellation. To run `testHyperMotionUsesOrderedReferenceImages`, put two different PNGs named `hyper-motion-first.png` and `hyper-motion-second.png` in the simulator's **On My iPhone → Downloads** folder and set `TEST_RUNNER_TEXT_MOTION_HYPERMOTION_IMAGE_TEST=1`.
+Use the same loopback fixture and simulator test environment above. The HyperMotion tests verify the bundled authoring context, the omitted desktop setup sections, verbatim user copy, one-call generation, local playback and seeking, validation failures, repair, and cancellation. To run `testHyperMotionUsesOrderedReferenceImages`, put two different PNGs named `hyper-motion-first.png` and `hyper-motion-second.png` in the simulator's **On My iPhone → Downloads** folder and set `TEST_RUNNER_TEXT_MOTION_HYPERMOTION_IMAGE_TEST=1`.
+
+`testHyperMotionRevisesTheFullPlayableHTMLAndRepairsTheRevision` checks that successive edit requests carry the full latest playable HTML and notes. It also checks preview and audio retention after an edit, and repair after an invalid response.
+
+`testHyperMotionGeneratesEditsAndExportsAudio` and `testHyperMotionGeneratesVoiceoverFromPreviewAfterEmptyDraft` use the Alibaba Cloud selection. The fixture checks that composition uses `qwen4-max` and that sound-effect and narration requests use `qwen3.8-max` with thinking disabled.
 
 The fixture at `service/test/fixtures/hypermotion/index.html` expects the host to load GSAP. For an official CLI check, copy the fixture into a temporary project, add `<script src="lib/gsap.min.js"></script>` to the document head, and copy `service/node_modules/gsap/dist/gsap.min.js` to that path in the temporary project. Run `npx hyperframes@0.10.30 check --json <project-directory>` with Chrome and Node 22.19 or later.
 

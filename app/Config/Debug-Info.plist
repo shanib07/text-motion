@@ -4,6 +4,8 @@
 <dict>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Connect to your paired Mac to build storyboards and render your videos.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save your exported HyperMotion videos to Photos.</string>
     <key>TextMotionHost</key><string>$(TEXT_MOTION_HOST)</string>
     <key>TextMotionPort</key><string>$(TEXT_MOTION_PORT)</string>
     <key>TextMotionPin</key><string>$(TEXT_MOTION_PIN)</string>

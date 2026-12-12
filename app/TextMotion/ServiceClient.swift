@@ -23,20 +23,20 @@ enum ClientError: LocalizedError {
     }
 }
 
-struct ProjectAttachment: Identifiable, Encodable, Sendable {
+struct ProjectAttachment: Identifiable, Codable, Sendable {
     let id = UUID()
     let name: String
     let data: Data
     let hasTransparency: Bool
 
-    private enum CodingKeys: String, CodingKey { case name, data }
+    private enum CodingKeys: String, CodingKey { case name, data, hasTransparency }
 }
 
-struct ProjectInputs: Encodable {
+struct ProjectInputs: Codable {
     let brief: String
     let exactCopy: String?
     let attachments: [ProjectAttachment]
-    let style = "auto"
+    private(set) var style = "auto"
 }
 
 struct ArtifactLinks: Decodable {
@@ -70,7 +70,7 @@ struct ProjectSnapshot: Decodable {
     let links: ArtifactLinks
 }
 
-struct JobReceipt: Decodable {
+struct JobReceipt: Codable {
     let projectId: String
     let jobId: String
     let revisionId: String
@@ -150,6 +150,7 @@ private final class PairedMac: NSObject, URLSessionTaskDelegate {
 struct ServiceClient {
     private let base: URL?
     private let session: URLSession
+    let recoveryScope: String?
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
@@ -179,6 +180,7 @@ struct ServiceClient {
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 90
         configuration.urlCache = nil
+        recoveryScope = base.map { $0.absoluteString + (delegate?.fingerprint ?? "") }
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 

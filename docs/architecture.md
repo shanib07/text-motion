@@ -10,6 +10,7 @@ Text Motion uses one SwiftUI target with direct provider access and an optional 
 - Qwen4 Max requests set `enable_thinking: true` but omit app-level `thinking_budget`, `max_completion_tokens`, and `max_tokens` fields. Model Studio and the account apply the available budget. The iPhone and paired service still enforce connection/request timeouts and reject complete HTML larger than 1 MiB.
 - Playground keeps separate editable system-prompt overrides for storyboard and animation. Overrides are scoped to the open Playground session; resetting one stage restores its bundled prompt. Animation requests include the approved storyboard and any repair diagnostic.
 - The app renders storyboard stills with JavaScript disabled. It packages the complete animation HTML with local assets and playback code, and plays it in an offline WebView. The approved storyboard sets the 1–20 second playback duration. Sharing the packaged HTML and previewing pasted HTML are local operations.
+- Storyboard, animation, and HyperMotion generation request continuous background execution on iOS 26 and later. A short UIKit background assertion covers the handoff and older iOS versions. If the response finishes while the app is in the background, animation validation waits for the foreground. Direct generation still needs its original provider connection and a running app process.
 
 ## Paired Mac service
 
@@ -108,7 +109,7 @@ Use separate server-issued IDs for the project, revision, build, and job. Record
 | `exporting` | Chrome and FFmpeg are rendering the published build. Success enters `export_ready`. Failure returns to `preview_ready` and leaves an error on the job. |
 | `export_ready` | The MP4 is available to download, play, and share. |
 
-One mutation job runs or queues per project. Allow revision requests from `awaiting_approval`, `build_failed`, `preview_ready`, and `export_ready`. Old approved revisions and builds remain on disk. A new revision requires its own approval and build before it can export. Before committing a result, check the current job and its target revision and build IDs. On service restart, mark interrupted jobs failed and apply the corresponding recovery state. The app matches Create responses to the active Create request, then matches polls and refreshes to the active project and operation. Refresh the project snapshot after job completion or reconnect.
+One mutation job runs or queues per project. Allow revision requests from `awaiting_approval`, `build_failed`, `preview_ready`, and `export_ready`. Old approved revisions and builds remain on disk. A new revision requires its own approval and build before it can export. Before committing a result, check the current job and its target revision and build IDs. On service restart, mark interrupted jobs failed and apply the corresponding recovery state. The app matches Create responses to the active Create request, then matches polls and refreshes to the active project and operation. The iPhone saves the latest operation and its idempotency key before submitting it, then records the receipt. When the app reopens with the same Mac pairing, it checks the saved job. If the submission response went missing, it replays the same key to recover the receipt. It refreshes the snapshot before displaying a completed result.
 
 ## HTTP contract
 

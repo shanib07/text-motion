@@ -147,6 +147,7 @@ final class SceneRedirectDelegate: NSObject, URLSessionTaskDelegate {
 struct SceneRequest {
     fileprivate let urlRequest: URLRequest
     fileprivate let streams: Bool
+    fileprivate let resourceTimeout: TimeInterval
 
     var inspectionText: String {
         let url = urlRequest.url?.absoluteString ?? ""
@@ -366,13 +367,13 @@ struct SceneAPI {
             ["role": "system", "content": instructions],
             ["role": "user", "content": content]
         ]
-        var request = URLRequest(url: url, timeoutInterval: audio ? 30 : 300)
+        var request = URLRequest(url: url, timeoutInterval: audio ? 30 : 20 * 60)
         request.httpMethod = "POST"
         let streams = body["stream"] as? Bool == true
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(streams ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        return SceneRequest(urlRequest: request, streams: streams)
+        return SceneRequest(urlRequest: request, streams: streams, resourceTimeout: audio ? 10 * 60 : 25 * 60)
     }
 
     func generate(_ scene: SceneRequest, key: String, observe: Observer? = nil) async throws -> String {
@@ -383,8 +384,8 @@ struct SceneAPI {
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
 
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 300
-        configuration.timeoutIntervalForResource = 600
+        configuration.timeoutIntervalForRequest = request.timeoutInterval
+        configuration.timeoutIntervalForResource = scene.resourceTimeout
         configuration.urlCache = nil
         let session = URLSession(configuration: configuration, delegate: SceneRedirectDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -409,8 +410,12 @@ struct SceneAPI {
             if let error = finishError(choice.finish_reason) { throw error }
             guard let source = choice.message.content else { throw SceneError.response }
             return source
-        } catch let error as URLError where error.code == .timedOut {
-            throw SceneError.timeout
+        } catch let error as URLError {
+            switch error.code {
+            case .timedOut: throw SceneError.timeout
+            case .networkConnectionLost: throw SceneError.interrupted
+            default: throw error
+            }
         }
     }
 

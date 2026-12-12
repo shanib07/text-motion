@@ -41,9 +41,13 @@ Use the same loopback fixture and simulator test environment above. The HyperMot
 
 `testHyperMotionRevisesTheFullPlayableHTMLAndRepairsTheRevision` checks that successive edit requests carry the full latest playable HTML and notes. It also checks preview and audio retention after an edit, and repair after an invalid response.
 
+`testHyperMotionReceivesResponseWhileAppIsBackgrounded` switches to the Home Screen during a delayed provider response, then returns and checks for a playable preview from that request. Use a physical iPhone on iOS 26 or later to verify the system-controlled background task during a longer request with the screen locked.
+
 `testHyperMotionGeneratesEditsAndExportsAudio` and `testHyperMotionGeneratesVoiceoverFromPreviewAfterEmptyDraft` use the Alibaba Cloud selection. The fixture checks that composition uses `qwen4-max` and that sound-effect and narration requests use `qwen3.8-max` with thinking disabled.
 
 The fixture at `service/test/fixtures/hypermotion/index.html` expects the host to load GSAP. For an official CLI check, copy the fixture into a temporary project, add `<script src="lib/gsap.min.js"></script>` to the document head, and copy `service/node_modules/gsap/dist/gsap.min.js` to that path in the temporary project. Run `npx hyperframes@0.10.30 check --json <project-directory>` with Chrome and Node 22.19 or later.
+
+Run `node --test service/test/hypermotion-capture.test.mjs` from the workspace root to verify the browser capture geometry. `testHyperMotionPlaysReturnedFormatAndExportsBothQualities` exports 16:9, 1:1, and 9:16 in 1080p and 4K. `testHyperMotionFitsWideCompositionIntoSquareExport` returns a 1920 × 960 composition for a square request and exercises both quality options. The fixtures place a different color in each corner so decoded frames reveal black bands, cropping, and shifts.
 
 ## Known-good fixture
 
@@ -82,6 +86,8 @@ ffprobe -v error -count_frames -show_streams -show_format -of json output.mp4
 ```
 
 ## Simulator walkthrough
+
+With the mock service running, `testPairedMacRestoresExportAfterRelaunch` closes the app after an approved build opens Preview, then relaunches and checks that the MP4 from the existing job is playable and shareable.
 
 1. Run the service in mock mode. Enter the fixture brief and confirm Create shows progress and the Storyboard loads `storyboard.html` with five readable portrait cards and the Sample label.
 2. Request a revision. Check that the visible revision changes only after it loads, and that approval targets the updated board. Verify a failed revision leaves the previously displayed board usable.

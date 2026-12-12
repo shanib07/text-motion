@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct TextMotionApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var project = ProjectModel()
 
     var body: some Scene {
@@ -15,6 +16,9 @@ struct TextMotionApp: App {
             }
             .tint(MotionTheme.accent)
             .preferredColorScheme(.dark)
+            .task(id: scenePhase) {
+                if scenePhase == .active { project.reconnectPairedJob() }
+            }
         }
     }
 }

@@ -11,16 +11,10 @@ enum HyperMotionMedia {
 
         var videoBitRate: Int { self == .uhd ? 40_000_000 : 12_000_000 }
 
-        func dimensions(for timeline: HyperMotionAudio.Timeline) -> (width: Int, height: Int) {
-            let size = self == .uhd ? (long: 3840, short: 2160) : (long: 1920, short: 1080)
-            let portrait = timeline.height > timeline.width
-            let maxWidth = portrait ? size.short : size.long
-            let maxHeight = portrait ? size.long : size.short
-            let scale = min(Double(maxWidth) / Double(timeline.width), Double(maxHeight) / Double(timeline.height))
-            // H.264 encodes 4:2:0 video with even dimensions.
-            let width = max(2, Int((Double(timeline.width) * scale / 2).rounded()) * 2)
-            let height = max(2, Int((Double(timeline.height) * scale / 2).rounded()) * 2)
-            return (width, height)
+        func dimensions(for ratio: HyperMotionFormat.AspectRatio) -> (width: Int, height: Int) {
+            let multiplier = self == .uhd ? 2 : 1
+            let (width, height) = ratio.dimensions
+            return (width * multiplier, height * multiplier)
         }
     }
 
@@ -169,8 +163,8 @@ enum HyperMotionMedia {
         try wave.write(to: output, options: .atomic)
     }
 
-    static func writeMovie(from view: WKWebView, timeline: HyperMotionAudio.Timeline, quality: ExportQuality,
-                           audio: URL?, to output: URL,
+    static func writeMovie(from view: WKWebView, timeline: HyperMotionAudio.Timeline,
+                           aspectRatio: HyperMotionFormat.AspectRatio, quality: ExportQuality, audio: URL?, to output: URL,
                            progress: (Double) -> Void) async throws {
         let end = CMTime(seconds: timeline.duration, preferredTimescale: 60_000)
         guard end.isNumeric, end > .zero,
@@ -178,17 +172,19 @@ enum HyperMotionMedia {
             throw failure("The composition duration cannot be exported.")
         }
         defer { view.evaluateJavaScript("window.hyperMotionCapture?.end()") }
-        let result = try await view.callAsyncJavaScript("return window.hyperMotionCapture.begin();", contentWorld: .page)
+        let result = try await view.callAsyncJavaScript("return await window.hyperMotionCapture.begin();", contentWorld: .page)
         guard let rect = result as? [String: Double], let x = rect["x"], let y = rect["y"],
               let w = rect["width"], let h = rect["height"], w >= 1, h >= 1 else {
             throw failure("The HyperMotion preview is unavailable for export.")
         }
-        let crop = CGRect(x: x, y: y, width: w, height: h).intersection(view.bounds)
-        guard crop.width >= 1, crop.height >= 1 else { throw failure("The preview is outside the visible player.") }
-        let (width, height) = quality.dimensions(for: timeline)
+        let crop = CGRect(x: x, y: y, width: w, height: h)
+        let (width, height) = quality.dimensions(for: aspectRatio)
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        let sourceAspect = CGSize(width: timeline.width, height: timeline.height)
+        let artwork = AVMakeRect(aspectRatio: sourceAspect, insideRect: canvas)
         let config = WKSnapshotConfiguration()
         config.rect = crop
-        config.snapshotWidth = NSNumber(value: Double(width) / max(1, view.traitCollection.displayScale))
+        config.snapshotWidth = NSNumber(value: artwork.width / max(1, view.traitCollection.displayScale))
         config.afterScreenUpdates = true
 
         let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
@@ -234,10 +230,13 @@ enum HyperMotionMedia {
             let time = CMTime(value: Int64(frame), timescale: fps)
             _ = try await view.callAsyncJavaScript("await window.hyperMotionCapture.frame(seconds); return true;",
                                                    arguments: ["seconds": time.seconds], contentWorld: .page)
+            guard view.bounds.contains(crop) else {
+                throw failure("The full canvas no longer fits in the player. Return to Preview and try exporting again.")
+            }
             let image = try await view.takeSnapshot(configuration: config)
             try await encoding.waitForInput(input, writer: writer)
             try autoreleasepool {
-                try append(image, at: time, to: adaptor)
+                try append(image, artwork: artwork, at: time, to: adaptor)
             }
             encoding.didWrite()
             if frame.isMultiple(of: 3) || frame + 1 == frameCount {
@@ -251,6 +250,10 @@ enum HyperMotionMedia {
         await writer.finishWriting()
         try Task.checkCancellation()
         guard writer.status == .completed else { throw writer.error ?? failure("The video encoder did not finish.") }
+        let tracks = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)
+        guard let track = tracks.first, try await track.load(.naturalSize) == canvas.size else {
+            throw failure("The exported video does not match the selected canvas dimensions.")
+        }
     }
 
     static func saveToPhotos(_ movie: URL) async throws {
@@ -326,7 +329,8 @@ enum HyperMotionMedia {
         }
     }
 
-    private static func append(_ image: UIImage, at time: CMTime, to adaptor: AVAssetWriterInputPixelBufferAdaptor) throws {
+    private static func append(_ image: UIImage, artwork: CGRect, at time: CMTime,
+                               to adaptor: AVAssetWriterInputPixelBufferAdaptor) throws {
         var pixelBuffer: CVPixelBuffer?
         guard let pool = adaptor.pixelBufferPool,
               CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer) == kCVReturnSuccess,
@@ -341,11 +345,33 @@ enum HyperMotionMedia {
                                     CGImageAlphaInfo.noneSkipFirst.rawValue)
         if let context {
             context.interpolationQuality = .high
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+            extendArtworkEdges(cgImage, artwork: artwork, canvas: canvas, in: context)
+            context.draw(cgImage, in: artwork)
         }
         CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
         guard context != nil, adaptor.append(pixelBuffer, withPresentationTime: time) else {
             throw failure("Could not encode an animation frame.")
+        }
+    }
+
+    private static func extendArtworkEdges(_ image: CGImage, artwork: CGRect, canvas: CGRect, in context: CGContext) {
+        // Continue the artwork into the padding when the returned aspect ratio differs from the request.
+        // Sample inside the edge so WebKit's antialiased border pixel cannot darken the padding.
+        let insetX = min(8, image.width / 8)
+        let insetY = min(8, image.height / 8)
+        if artwork.minX > 0.01,
+           let left = image.cropping(to: CGRect(x: insetX, y: 0, width: 1, height: image.height)),
+           let right = image.cropping(to: CGRect(x: image.width - 1 - insetX, y: 0, width: 1, height: image.height)) {
+            context.draw(left, in: CGRect(x: 0, y: 0, width: artwork.minX + 1, height: canvas.height))
+            context.draw(right, in: CGRect(x: artwork.maxX - 1, y: 0,
+                                           width: canvas.width - artwork.maxX + 1, height: canvas.height))
+        } else if artwork.minY > 0.01,
+                  let top = image.cropping(to: CGRect(x: 0, y: insetY, width: image.width, height: 1)),
+                  let bottom = image.cropping(to: CGRect(x: 0, y: image.height - 1 - insetY, width: image.width, height: 1)) {
+            context.draw(bottom, in: CGRect(x: 0, y: 0, width: canvas.width, height: artwork.minY + 1))
+            context.draw(top, in: CGRect(x: 0, y: artwork.maxY - 1,
+                                         width: canvas.width, height: canvas.height - artwork.maxY + 1))
         }
     }
 

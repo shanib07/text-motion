@@ -679,7 +679,7 @@ final class HyperMotionAudio {
     func reportImportError(_ error: any Error) { self.error = error.localizedDescription }
 
     func export(quality: HyperMotionMedia.ExportQuality) {
-        guard canExport, let page, let view, let timeline else { return }
+        guard canExport, let page, let window = view?.window, let timeline else { return }
         stopAudition()
         pausePreview()
         progress = 0
@@ -690,8 +690,12 @@ final class HyperMotionAudio {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let output = folder.appending(path: "Text Motion.mp4")
             do {
-                try await HyperMotionMedia.writeMovie(from: view, timeline: timeline, quality: quality, audio: audio, to: output) {
-                    self.progress = $0
+                let canvas = CGSize(width: timeline.width, height: timeline.height)
+                try await HyperMotionWebView.capture(page, canvas: canvas, in: window) { captureView in
+                    try await HyperMotionMedia.writeMovie(from: captureView, timeline: timeline,
+                        aspectRatio: page.requestedFormat.aspectRatio, quality: quality, audio: audio, to: output) {
+                        self.progress = $0
+                    }
                 }
                 try Task.checkCancellation()
             } catch {

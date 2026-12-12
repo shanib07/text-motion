@@ -6,7 +6,7 @@ import Observation
 final class ProjectModel {
     enum Screen { case create, storyboard, preview }
 
-    private enum Action {
+    private enum Action: Codable {
         case create(ProjectInputs)
         case revise(project: String, revision: String, notes: String)
         case build(project: String, revision: String, hash: String)
@@ -22,10 +22,15 @@ final class ProjectModel {
         }
     }
 
-    private struct Pending {
+    private struct Pending: Codable {
         let action: Action
-        let key = UUID()
+        private(set) var key = UUID()
         var receipt: JobReceipt?
+    }
+
+    private struct SavedOperation: Codable {
+        let scope: String
+        let operation: Pending
     }
 
     var brief = ""
@@ -45,6 +50,7 @@ final class ProjectModel {
     private var displayedStoryboard: String?
     private var pending: Pending?
     private let client = ServiceClient()
+    @ObservationIgnored private var checkedSavedOperation = false
 
     var isBusy: Bool { progress != nil }
     var canRetry: Bool { pending != nil && !isBusy }
@@ -118,12 +124,38 @@ final class ProjectModel {
         start(pending)
     }
 
+    func reconnectPairedJob() {
+        guard !usesSceneAPI, !isBusy else { return }
+        if let pending {
+            start(pending)
+            return
+        }
+        guard !checkedSavedOperation else { return }
+        checkedSavedOperation = true
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["TEXT_MOTION_RESET_PAIRED_JOB"] == "1" {
+            clearSavedOperation()
+            return
+        }
+        #endif
+        guard let file = try? recoveryFile(), let data = try? Data(contentsOf: file),
+              let saved = try? JSONDecoder().decode(SavedOperation.self, from: data),
+              saved.scope == client.recoveryScope else { return }
+        if case let .create(inputs) = saved.operation.action {
+            brief = inputs.brief
+            exactCopy = inputs.exactCopy ?? ""
+            images.restoreAttachments(inputs.attachments)
+        }
+        start(saved.operation)
+    }
+
     func storyboardDisplayed(_ id: String?) {
         displayedStoryboard = id == storyboard?.id ? id : nil
     }
 
     func showCreate() {
         guard !isBusy else { return }
+        clearSavedOperation()
         pending = nil
         message = nil
         screen = .create
@@ -167,6 +199,7 @@ final class ProjectModel {
 
     private func start(_ operation: Pending) {
         guard !isBusy else { return }
+        checkedSavedOperation = true
         message = nil
         pending = operation
         if case .create = operation.action, generatesVideoDirectly {
@@ -174,72 +207,132 @@ final class ProjectModel {
         } else {
             progress = operation.action.progress
         }
-        Task { await run(operation) }
+        Task { await run() }
     }
 
-    private func run(_ operation: Pending) async {
+    private func run() async {
         defer { progress = nil }
-        do {
-            let receipt: JobReceipt
-            if let recorded = operation.receipt {
-                receipt = recorded
-            } else {
-                receipt = try await submit(operation)
-            }
-            try verify(receipt, for: operation.action)
-            pending?.receipt = receipt
-            try await waitForJob(receipt)
-
-            let current = try await client.project(receipt.projectId)
-            guard current.projectId == receipt.projectId, current.currentRevisionId == receipt.revisionId,
-                  receipt.buildId == nil || current.currentBuildId == receipt.buildId else {
-                throw ClientError.changedProject
-            }
-            switch operation.action {
-            case .create:
-                if current.mode == "qwen", let build = receipt.buildId {
-                    storyboard = nil
-                    displayedStoryboard = nil
-                    animation = nil
-                    video = nil
-                    project = current
-                    screen = .preview
-                    await finishExport(project: current.projectId, revision: receipt.revisionId, build: build)
-                    return
+        var reconnects = 0
+        while let operation = pending {
+            do {
+                try await GenerationBackground.waitForForeground()
+                try await run(operation)
+                reconnects = 0
+            } catch let error as URLError where Self.canReconnect(error) && reconnects < 3 {
+                reconnects += 1
+                progress = "Reconnecting to the Mac…"
+                try? await Task.sleep(for: .seconds(reconnects * 2))
+            } catch {
+                if error is ServiceProblem || error is ClientError {
+                    pending = nil
+                    clearSavedOperation()
                 }
-                guard receipt.buildId == nil else { throw ClientError.changedProject }
-                try await loadStoryboard(current, newProject: true)
-            case .revise:
-                try await loadStoryboard(current, newProject: false)
-            case .build:
-                progress = "Loading validated animation…"
-                animation = try await client.artifact(.animation, path: current.links.animation, hash: current.animationSha256,
-                    duration: current.motionDirection.map { Double($0.durationSeconds) } ?? 10)
-                project = current
-                video = nil
-                screen = .preview
-                if current.motionDirection != nil, let build = current.currentBuildId {
-                    await finishExport(project: current.projectId, revision: receipt.revisionId, build: build)
-                    return
-                }
-            case .export:
-                guard let build = receipt.buildId else { throw ClientError.invalidResponse }
-                progress = "Downloading MP4…"
-                video = try await client.downloadVideo(path: current.links.mp4, build: build)
-                project = current
+                message = description(for: error)
+                return
             }
-            pending = nil
-        } catch {
-            if error is ServiceProblem || error is ClientError { pending = nil }
-            message = description(for: error)
         }
     }
 
-    private func finishExport(project: String, revision: String, build: String) async {
+    private func run(_ operation: Pending) async throws {
+        var operation = operation
+        try save(operation)
+        let receipt: JobReceipt
+        if let recorded = operation.receipt {
+            receipt = recorded
+        } else {
+            receipt = try await submit(operation)
+        }
+        try verify(receipt, for: operation.action)
+        if operation.receipt == nil {
+            operation.receipt = receipt
+            pending = operation
+            try save(operation)
+        }
+        if project?.projectId != receipt.projectId {
+            try await restorePreviewWhileWaiting(for: operation.action, receipt: receipt)
+        }
+        try await waitForJob(receipt)
+
+        let current = try await client.project(receipt.projectId)
+        try verify(current, for: receipt)
+        switch operation.action {
+        case .create:
+            if current.mode == "qwen", let build = receipt.buildId {
+                storyboard = nil
+                displayedStoryboard = nil
+                animation = nil
+                video = nil
+                project = current
+                screen = .preview
+                finishExport(project: current.projectId, revision: receipt.revisionId, build: build)
+                return
+            }
+            guard receipt.buildId == nil else { throw ClientError.changedProject }
+            try await loadStoryboard(current, newProject: true)
+        case .revise:
+            try await loadStoryboard(current, newProject: false)
+        case .build:
+            progress = "Loading validated animation…"
+            try await loadAnimationPreview(current)
+            if current.motionDirection != nil, let build = current.currentBuildId {
+                finishExport(project: current.projectId, revision: receipt.revisionId, build: build)
+                return
+            }
+        case .export:
+            guard let build = receipt.buildId else { throw ClientError.invalidResponse }
+            progress = "Downloading MP4…"
+            video = try await client.downloadVideo(path: current.links.mp4, build: build)
+            project = current
+        }
+        pending = nil
+    }
+
+    private func finishExport(project: String, revision: String, build: String) {
         let export = Pending(action: .export(project: project, revision: revision, build: build))
         pending = export
         progress = export.action.progress
-        await run(export)
+    }
+
+    private func verify(_ project: ProjectSnapshot, for receipt: JobReceipt) throws {
+        guard project.projectId == receipt.projectId, project.currentRevisionId == receipt.revisionId,
+              receipt.buildId == nil || project.currentBuildId == receipt.buildId else {
+            throw ClientError.changedProject
+        }
+    }
+
+    private func restorePreviewWhileWaiting(for action: Action, receipt: JobReceipt) async throws {
+        switch action {
+        case .create:
+            break
+        case .revise(_, let base, _):
+            let current = try await client.project(receipt.projectId)
+            guard current.projectId == receipt.projectId,
+                  current.currentRevisionId == base || current.currentRevisionId == receipt.revisionId else {
+                throw ClientError.changedProject
+            }
+            try await loadStoryboard(current, newProject: true)
+        case .build:
+            let current = try await client.project(receipt.projectId)
+            guard current.projectId == receipt.projectId, current.currentRevisionId == receipt.revisionId else {
+                throw ClientError.changedProject
+            }
+            try await loadStoryboard(current, newProject: true)
+        case .export:
+            let current = try await client.project(receipt.projectId)
+            try verify(current, for: receipt)
+            if current.links.storyboard != nil { try await loadStoryboard(current, newProject: true) }
+            try await loadAnimationPreview(current)
+        }
+    }
+
+    private func loadAnimationPreview(_ current: ProjectSnapshot) async throws {
+        if current.mode != "qwen" {
+            animation = try await client.artifact(.animation, path: current.links.animation, hash: current.animationSha256,
+                duration: current.motionDirection.map { Double($0.durationSeconds) } ?? 10)
+        }
+        project = current
+        video = nil
+        screen = .preview
     }
 
     private func submit(_ operation: Pending) async throws -> JobReceipt {
@@ -271,8 +364,8 @@ final class ProjectModel {
     }
 
     private func waitForJob(_ receipt: JobReceipt) async throws {
-        let deadline = ContinuousClock.now + .seconds(600)
-        while ContinuousClock.now < deadline {
+        while true {
+            try await GenerationBackground.waitForForeground()
             let result = try await client.progress(receipt)
             guard result.receipt.matches(receipt) else { throw ClientError.changedProject }
             switch result.status {
@@ -295,7 +388,37 @@ final class ProjectModel {
                 try await Task.sleep(for: .milliseconds(450))
             }
         }
-        throw URLError(.timedOut)
+    }
+
+    private static func canReconnect(_ error: URLError) -> Bool {
+        switch error.code {
+        case .networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed, .dataNotAllowed: true
+        default: false
+        }
+    }
+
+    private func recoveryFile() throws -> URL {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: true)
+        return root.appending(path: "Paired Motion", directoryHint: .isDirectory)
+            .appending(path: "latest-job.json", directoryHint: .notDirectory)
+    }
+
+    private func save(_ operation: Pending) throws {
+        guard let scope = client.recoveryScope else { throw ClientError.missingMac }
+        let file = try recoveryFile()
+        var directory = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        let data = try JSONEncoder().encode(SavedOperation(scope: scope, operation: operation))
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private func clearSavedOperation() {
+        if let file = try? recoveryFile() { try? FileManager.default.removeItem(at: file) }
     }
 
     private func loadStoryboard(_ current: ProjectSnapshot, newProject: Bool) async throws {

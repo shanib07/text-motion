@@ -27,15 +27,35 @@ struct HyperMotionWebView: UIViewRepresentable {
         let coordinator = Coordinator(page: page, validate: true, onResult: { _ in })
         let view = coordinator.makeView()
         defer { coordinator.stop(view) }
-        try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                coordinator.onResult = { continuation.resume(with: $0) }
-                coordinator.load(view)
-            }
-        } onCancel: {
-            Task { @MainActor in coordinator.finish(.failure(CancellationError())) }
+        try await coordinator.waitForLoad(view)
+    }
+
+    @MainActor
+    static func capture(_ page: HyperMotionPage, canvas: CGSize, in window: UIWindow,
+                        render: (WKWebView) async throws -> Void) async throws {
+        let scale = min(window.bounds.width / canvas.width, window.bounds.height / canvas.height)
+        let frame = CGRect(x: 0, y: 0, width: floor(canvas.width * scale), height: floor(canvas.height * scale))
+        let coordinator = Coordinator(page: page, validate: false, onResult: { _ in })
+        let view = coordinator.makeView(frame: frame)
+        view.overrideUserInterfaceStyle = window.rootViewController?.traitCollection.userInterfaceStyle
+            ?? window.traitCollection.userInterfaceStyle
+        view.accessibilityElementsHidden = true
+        view.isUserInteractionEnabled = false
+        if #available(iOS 26.0, *) {
+            // WKWebView snapshots on device include the scroll-view edge effects.
+            view.scrollView.topEdgeEffect.isHidden = true
+            view.scrollView.bottomEdgeEffect.isHidden = true
+            view.scrollView.leftEdgeEffect.isHidden = true
+            view.scrollView.rightEdgeEffect.isHidden = true
         }
+        // Keep this WebView in the window for rendering, outside the layout that moves during export.
+        window.insertSubview(view, at: 0)
+        defer {
+            coordinator.stop(view)
+            view.removeFromSuperview()
+        }
+        try await coordinator.waitForLoad(view)
+        try await render(view)
     }
 
     @MainActor
@@ -65,18 +85,30 @@ struct HyperMotionWebView: UIViewRepresentable {
             self.onResult = onResult
         }
 
-        func makeView() -> WKWebView {
+        func makeView(frame: CGRect = CGRect(x: 0, y: 0, width: 320, height: 568)) -> WKWebView {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
             configuration.allowsInlineMediaPlayback = true
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
             if audio != nil { configuration.userContentController.add(self, name: "hyperMotionPlayback") }
-            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 568), configuration: configuration)
+            let view = WKWebView(frame: frame, configuration: configuration)
             view.navigationDelegate = self
             view.accessibilityIdentifier = "HyperMotion player"
             view.scrollView.isScrollEnabled = false
             view.scrollView.contentInsetAdjustmentBehavior = .never
             return view
+        }
+
+        func waitForLoad(_ view: WKWebView) async throws {
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    onResult = { continuation.resume(with: $0) }
+                    load(view)
+                }
+            } onCancel: {
+                Task { @MainActor in self.finish(.failure(CancellationError())) }
+            }
         }
 
         func load(_ view: WKWebView) {

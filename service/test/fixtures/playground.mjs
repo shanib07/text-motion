@@ -98,16 +98,18 @@ function hyperMotionResponse(body, inputs, res) {
   assert.match(system, /The iPhone output rules in this section take priority/);
   const landscape = inputs.brief.includes('landscape export fixture');
   const square = inputs.brief.includes('square export fixture');
+  const fullSquare = inputs.brief.includes('full square export fixture');
+  const portrait = inputs.brief.includes('portrait export fixture');
   const ratio = landscape ? '16:9' : square ? '1:1' : '9:16';
   const width = landscape ? 1920 : 1080;
   const height = landscape || square ? 1080 : 1920;
   const squareDuration = Number(system.match(/Required app settings: 1:1, 1080 × 1080 pixels, exactly (\d+) seconds\./)?.[1]);
   if (square) assert.ok(squareDuration > 6 && squareDuration < 40);
-  const duration = landscape || inputs.brief.includes('short slot fixture') ? 6
+  const duration = landscape || portrait || inputs.brief.includes('short slot fixture') ? 6
     : square ? squareDuration : inputs.brief.includes('long slot fixture') ? 40 : 10;
   assert.ok(system.includes(`Required app settings: ${ratio}, ${width} × ${height} pixels, exactly ${duration} seconds.`));
   assert.ok(system.includes(`data-duration="${duration}" data-width="${width}" data-height="${height}"`));
-  if (landscape || square) {
+  if (landscape || square || portrait) {
     assert.ok(inputs.brief.includes('99-second portrait video'));
     assert.ok(!system.includes('99-second portrait video'), 'Keep the creative brief in the user message');
   }
@@ -122,11 +124,23 @@ function hyperMotionResponse(body, inputs, res) {
   const { previousHtml, diagnostics, currentHtml, revisionNotes, ...original } = inputs;
   const originalMessage = { ...original, model: body.model, system, images: body.messages[1].content.slice(1) };
   if (inputs.brief.includes('verbatim')) assert.equal(inputs.exactCopy, 'Café  Motion\nMake it clear.');
-  const returnedDuration = square ? 5.5 : duration;
-  const returnedHeight = square ? 1920 : height;
-  const composition = hyperMotionHTML.replace('data-duration="10" data-width="1080" data-height="1920"',
-    `data-duration="${returnedDuration}" data-width="${width}" data-height="${returnedHeight}"`)
+  const wrongSquareRatio = square && !fullSquare;
+  const returnedDuration = fullSquare ? 6.5 : square ? 5.5 : portrait ? 7 : duration;
+  const returnedWidth = wrongSquareRatio ? 1920 : width;
+  const returnedHeight = wrongSquareRatio ? 960 : height;
+  let composition = hyperMotionHTML.replace('data-duration="10" data-width="1080" data-height="1920"',
+    `data-duration="${returnedDuration}" data-width="${returnedWidth}" data-height="${returnedHeight}"`)
     .replace('data-duration="9.4"', `data-duration="${(returnedDuration - 0.6).toFixed(1)}"`);
+  if (landscape || square || portrait) {
+    // The corner colors make a shifted or clipped snapshot detectable in decoded MP4 frames.
+    const markers = [
+      ['top:0;left:0', '#ef3030'], ['top:0;right:0', '#21d144'],
+      ['bottom:0;left:0', '#256aff'], ['bottom:0;right:0', '#f5dc2e'],
+    ].map(([placement, color]) =>
+      `<span aria-hidden="true" style="position:absolute;width:12%;height:12%;${placement};background:${color}"></span>`
+    ).join('');
+    composition = composition.replace('</main>', markers + '</main>');
+  }
   let answer = composition;
   if (inputs.brief.includes('voiceover budget fixture')) {
     answer = answer.replace('{"time":3.6,"label":"Final reveal"}',
@@ -189,7 +203,7 @@ function hyperMotionResponse(body, inputs, res) {
     write({ choices: [{ delta: { content: answer.slice(80) }, finish_reason: 'stop' }] });
     write({ choices: [], usage: { prompt_tokens: 16000, completion_tokens: 800, total_tokens: 16800 } });
     res.end('data: [DONE]\n\n');
-  }, inputs.brief.includes('cancel') ? 5_000 : 100);
+  }, inputs.brief.includes('background fixture') ? 8_000 : inputs.brief.includes('cancel') ? 5_000 : 100);
 }
 
 function assertAudioModel(body, compositionModel) {

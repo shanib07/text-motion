@@ -191,21 +191,42 @@ async function loadHyperMotion(source, assets, libraries, validate) {
                 for (const name of ['play', 'pause', 'ended', 'timeupdate', 'ratechange', 'volumechange']) {
                     player.addEventListener(name, playbackState);
                 }
-                let resumeTime = 0;
+                let capture;
                 window.hyperMotionCapture = {
-                    begin() {
-                        resumeTime = player.currentTime;
+                    async begin() {
+                        const frame = player.iframeElement;
+                        const canvasWidth = frame.offsetWidth;
+                        const canvasHeight = frame.offsetHeight;
+                        const scale = Math.min((window.innerWidth - 2) / canvasWidth,
+                            (window.innerHeight - 2) / canvasHeight);
+                        if (!Number.isFinite(scale) || scale <= 0 || !canvasWidth || !canvasHeight) {
+                            throw new Error('The HyperMotion canvas is unavailable for export.');
+                        }
+
+                        capture = { time: player.currentTime, style: player.style.cssText };
                         player.pause();
                         player.removeAttribute('controls');
-                        const { x, y, width, height } = player.iframeElement.getBoundingClientRect();
+                        // The SwiftUI export controls resize the WebView. Keep the player at a
+                        // fixed position and size so the iframe cannot recenter during capture.
+                        Object.assign(player.style, {
+                            position: 'fixed', left: '1px', top: '1px',
+                            width: `${Math.floor(canvasWidth * scale)}px`,
+                            height: `${Math.floor(canvasHeight * scale)}px`,
+                        });
+                        // The player's ResizeObserver applies the new scale after the layout pass.
+                        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                        const { x, y, width, height } = frame.getBoundingClientRect();
                         return { x, y, width, height };
                     },
                     async frame(time) {
                         await seek(time);
                     },
                     end() {
-                        player.seek(resumeTime);
+                        if (!capture) return;
+                        player.style.cssText = capture.style;
+                        player.seek(capture.time);
                         player.setAttribute('controls', '');
+                        capture = undefined;
                     },
                 };
             }

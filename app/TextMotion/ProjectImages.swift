@@ -14,6 +14,10 @@ final class ProjectImages {
         self.attachments = attachments
     }
 
+    func restoreAttachments(_ attachments: [ProjectAttachment]) {
+        self.attachments = attachments
+    }
+
     func removeAttachment(_ id: UUID) {
         attachments.removeAll { $0.id == id }
     }

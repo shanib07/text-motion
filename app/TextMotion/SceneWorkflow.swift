@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 enum SceneStage: String, CaseIterable {
     case storyboard = "Storyboard"
@@ -214,12 +215,16 @@ final class SceneWorkflow {
     private func receive(_ request: SceneRequest, key: String, stage: SceneStage, generation: SceneGeneration,
                          context: RequestContext) async {
         guard var current = run(for: stage) else { return }
+        let background = GenerationBackground(title: "Generating \(stage.rawValue)") { [weak self] in
+            self?.cancel()
+        }
         let started = Date.now
         var update: Task<Void, Never>?
         current.started = started
         current.state = "Waiting for response"
         set(current, for: stage)
         defer {
+            background.finish(success: false)
             update?.cancel()
             current.answer = redacted(current.answer, key: key)
             current.reasoning = redacted(current.reasoning, key: key)
@@ -233,6 +238,11 @@ final class SceneWorkflow {
         do {
             let source = try await SceneAPI().generate(request, key: key) { event in
                 current.record(event, elapsed: Date.now.timeIntervalSince(started), key: key)
+                switch event {
+                case .headers: background.update(1, subtitle: "Connected to the AI provider")
+                case .reasoning, .answer: background.update(2, subtitle: "Receiving the AI response")
+                default: break
+                }
                 guard update == nil else { return }
                 update = Task { @MainActor in
                     do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
@@ -242,6 +252,7 @@ final class SceneWorkflow {
             }
             try Task.checkCancellation()
             current.answer = redacted(source, key: key)
+            background.finish(success: true)
             switch generation {
             case .storyboard, .revision:
                 let received = try SceneStoryboard.decode(current.answer, inputs: context.inputs)
@@ -254,6 +265,7 @@ final class SceneWorkflow {
                 current.state = "Ready for approval"
             case .animation(let approved, _):
                 current.html = try FullScenePage.extractHTML(current.answer)
+                try await waitToCheckPreview(stage, current: &current)
                 if approved.requiresComplexMesh {
                     current.state = "Building 3D model"
                     set(current, for: stage)
@@ -267,6 +279,7 @@ final class SceneWorkflow {
                 current.state = "Ready to preview"
             case .hyperMotion(let format, let revision, _):
                 current.html = try FullScenePage.extractHTML(current.answer)
+                try await waitToCheckPreview(stage, current: &current)
                 current.state = "Checking HyperFrames playback"
                 set(current, for: stage)
                 let page = HyperMotionPage(source: current.html, requestedFormat: format, revisionOf: revision?.basePageID,
@@ -280,7 +293,11 @@ final class SceneWorkflow {
             }
         } catch {
             current.state = Task.isCancelled ? "Cancelled" : "Request failed"
-            if !Task.isCancelled {
+            if background.expired {
+                current.state = "Request interrupted"
+                current.error = "iOS ended this background request. You can try again from this step."
+                current.repairableOutput = true
+            } else if !Task.isCancelled {
                 let failure: any Error = if stage == .storyboard, let scene = error as? SceneError, case .response = scene {
                     SceneError.storyboardResponse
                 } else { error }
@@ -308,6 +325,13 @@ final class SceneWorkflow {
                 current.html = (try? FullScenePage.extractHTML(redacted(current.answer, key: key))) ?? ""
             }
         }
+    }
+
+    private func waitToCheckPreview(_ stage: SceneStage, current: inout SceneRun) async throws {
+        guard UIApplication.shared.applicationState == .background else { return }
+        current.state = "Response received. Open Text Motion to check the preview."
+        set(current, for: stage)
+        try await GenerationBackground.waitForForeground()
     }
 
     private func set(_ run: SceneRun, for stage: SceneStage) {
